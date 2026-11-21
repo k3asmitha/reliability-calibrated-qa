@@ -2,9 +2,14 @@
 __pycache__/
 *.pyc
 .env
-# secrets / local state
+
+# Secrets / local state
 llm/.cohere_call_budget.json
-# large raw datasets (re-download per data/README.md); responses cache IS tracked on purpose
+
+# Large raw datasets
 data/finqa/*.json
 data/evidence_inference/
+
+# IDE and test files
+.vscode/
 .pytest_cache/
