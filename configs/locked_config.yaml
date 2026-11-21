@@ -1,0 +1,43 @@
+# Single source of truth for every value that starts as NULL in the locked doc.
+# Update this file the moment a NULL resolves. Never hardcode these values
+# elsewhere in the codebase — import/read from here so there's one place to
+# check "what did we actually decide."
+
+retrieval:
+  method: null          # "bm25" | "embedding" — locks end of Week 1
+  embedding_model: null # only if method == "embedding"
+
+nli:
+  model: null            # "deberta-v3-large-mnli" | "deberta-v3-base-mnli" | "distilbert-base-mnli"
+  keep_nli_entailment_feature: null  # bool — final call Week 4
+
+extraction:
+  # RESOLVED 2026-09-27, empirically tested — see docs/null_resolution_log.md
+  provider: "cohere"
+  model: "command-a-plus-05-2026"
+  confidence_method: "logprob"
+  logprob_aggregation: "mean"  # exp(mean(answer-span token logprobs)) — confirmed working empirically
+  monthly_call_budget: 1000     # TRIAL KEY HARD CAP, resets 1st of month — see llm/call_budget.py
+  dev_iteration_provider: "groq"   # free, daily reset, NO logprobs — use for prompt-wording iteration only
+  dev_iteration_model: "openai/gpt-oss-120b"  # or openai/gpt-oss-20b / qwen/qwen3.8-27b / allam-2-7b
+  groq_logprobs_confirmed_working: false   # tested 2026-09-27: not supported on ANY available model
+
+dataset:
+  train_cap_per_domain: 400   # locked default; only raised if Week 1 latency test clears full volume
+  full_split_cleared: null    # bool, set after Week 1 test
+
+decision_match:
+  # RESOLVED 2026-09-27. Official FinQA evaluate.py uses NO tolerance.
+  # Predicted execution result is round(x, 5), then compared with == against
+  # the dataset's qa.exe_ans (gold) value. Exact match after 5-decimal round.
+  # Program equality is separate: symbolic (sympy.simplify) equivalence, not
+  # string match — see equal_program() in evaluate.py.
+  method: "exact_match_after_round5"
+  round_digits: 5
+  arithmetic_tolerance_relative: null   # does not exist in the official script — don't invent one
+  tolerance_source: "czyssrs/FinQA, code/evaluate.py, eval_program() + evaluate_result()"
+
+calibration:
+  frozen: false          # flips to true in Week 5, never flips back
+  tau: null
+  abstention_objective: null  # e.g. "maximize coverage s.t. selective risk <= 0.10"

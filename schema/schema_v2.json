@@ -1,0 +1,67 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "reliability_calibrated_qa_schema_v2",
+  "description": "Frozen Week 1. No exceptions after freeze. See docs/locked-pipeline-v2.md Section 1.",
+  "type": "object",
+  "required": [
+    "domain", "question", "evidence", "retrieval_score", "retrieval_margin",
+    "facts", "decision_procedure", "raw_confidence", "confidence_method",
+    "verification", "gold_answer", "is_correct"
+  ],
+  "properties": {
+    "domain": {"type": "string", "enum": ["finqa", "evidence_inference"]},
+    "question": {"type": "string"},
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["doc_id", "text", "span", "sim_score"],
+        "properties": {
+          "doc_id": {"type": "string"},
+          "text": {"type": "string"},
+          "span": {"type": "array", "items": {"type": "integer"}, "minItems": 2, "maxItems": 2},
+          "sim_score": {"type": "number"}
+        }
+      }
+    },
+    "retrieval_score": {"type": "number"},
+    "retrieval_margin": {"type": "number"},
+    "facts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["entity", "value", "unit", "time"],
+        "properties": {
+          "entity": {"type": "string"},
+          "value": {"type": "number"},
+          "unit": {"type": "string"},
+          "time": {"type": "string"}
+        }
+      }
+    },
+    "decision_procedure": {
+      "type": "object",
+      "required": ["type", "operation", "final_answer"],
+      "properties": {
+        "type": {"type": "string", "enum": ["arithmetic", "classification"]},
+        "operation": {"type": ["string", "null"]},
+        "final_answer": {"type": "string"}
+      }
+    },
+    "raw_confidence": {"type": "number"},
+    "confidence_method": {"type": "string", "enum": ["logprob", "self_consistency"]},
+    "verification": {
+      "type": "object",
+      "required": ["entity_match", "unit_match", "temporal_match", "nli_entailment", "decision_match"],
+      "properties": {
+        "entity_match": {"type": "boolean"},
+        "unit_match": {"type": "boolean"},
+        "temporal_match": {"type": "boolean"},
+        "nli_entailment": {"type": "number"},
+        "decision_match": {"type": "boolean"}
+      }
+    },
+    "gold_answer": {"type": "string"},
+    "is_correct": {"type": "boolean"}
+  }
+}

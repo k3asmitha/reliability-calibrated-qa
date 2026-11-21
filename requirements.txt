@@ -1,0 +1,15 @@
+# CPU-only stack. Do not add torch+cuda — no GPU is a locked constraint.
+rank-bm25==0.2.2
+transformers>=4.40,<5
+torch>=2.2          # CPU wheel only: pip install torch --index-url https://download.pytorch.org/whl/cpu
+sentence-transformers>=2.6   # only used if Week 1 embedding stretch test is run
+scikit-learn>=1.4    # logistic regression calibrator, metrics
+numpy>=1.26
+pandas>=2.2
+jsonschema>=4.21
+pyyaml>=6.0
+tqdm>=4.66
+scipy>=1.12           # bootstrap CIs, significance tests
+matplotlib>=3.8        # risk-coverage curves
+openai>=1.30            # or whichever provider ends up locked in Section 0.5 — swap this line, don't add both
+pytest>=8.0
