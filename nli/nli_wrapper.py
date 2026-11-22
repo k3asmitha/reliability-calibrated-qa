@@ -7,7 +7,15 @@ from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
 
 CONFIG_PATH = Path(__file__).resolve().parent.parent / "configs" / "locked_config.yaml"
+def entailment_index(id2label) -> int:
+    """Return the entailment class index using its label, not its position."""
+    for index, label in (id2label or {}).items():
+        if "entail" in str(label).strip().lower():
+            return int(index)
 
+    raise ValueError(
+        f"Could not identify the entailment class in id2label={id2label!r}"
+    )
 
 def _find_entailment_index(model_config) -> int:
     """Find the entailment class index from the model's label metadata."""

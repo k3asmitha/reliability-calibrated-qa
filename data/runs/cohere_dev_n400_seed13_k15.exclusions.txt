@@ -1,0 +1,13 @@
+data/runs/cohere_dev_n400_seed13_k15
+examples in run      : 400
+kept (complete)      : 355  (89%)
+excluded             : 45
+kept, accuracy       : 118/355 = 33%
+exclusion reasons (an example can have several):
+    42  nli_missing
+    24  no_facts
+    21  alignment:truncated_max_tokens
+    18  alignment:empty_answer
+     3  error (API/runtime failure; retry the run)
+     2  alignment:json_parse_error
+     1  alignment:missing_fields:['answer', 'facts', 'program', 'reasoning']

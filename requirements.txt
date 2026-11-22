@@ -11,5 +11,6 @@ pyyaml>=6.0
 tqdm>=4.66
 scipy>=1.12           # bootstrap CIs, significance tests
 matplotlib>=3.8        # risk-coverage curves
-openai>=1.30            # or whichever provider ends up locked in Section 0.5 — swap this line, don't add both
+cohere>=5.0            # LLM provider locked in docs/null_resolution_log.md row 3
+# groq                  # OPTIONAL: only for free prompt-wording checks (run_pipeline.py --provider groq)
 pytest>=8.0

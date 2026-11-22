@@ -9,7 +9,11 @@ WHAT EACH CHECK ACTUALLY DOES (heuristics, v2 -- they verify less than their nam
   entity_match   : every fact cites an evidence block that (a) contains most of the entity's words and (b) contains
                    the fact's SIGNED value. It does not check that the entity is the RIGHT one for the question.
   unit_match     : every declared unit cue (%, $, thousand/million/billion) appears in the cited block.
-  temporal_match : every year/period the fact declares appears in the cited block. Blank time = not applicable.
+  temporal_match : every year/period the fact declares appears in the cited block, OR (when the cited block is a
+                   table row) anywhere in the evidence shown to the model. FinQA table-row blocks carry no year of
+                   their own ('the change in period of ... is 538'); the period lives in sibling rows ('balance as
+                   of september 29 2006'), the caption, or a surrounding text sentence ('as of december 31, 2010').
+                   Consequence: for table facts this check only fails when the year is absent from ALL evidence. Blank time = not applicable.
   decision_match : the model's own program (after canonical re-spacing) executes under FinQA's evaluator, every
                    numeric literal in it is one of the extracted fact values, and the stated answer agrees with the
                    program's result (1% relative tolerance, the doc's placeholder). It checks INTERNAL consistency;
@@ -137,7 +141,13 @@ def entity_supported(entity, text, min_frac=0.6):
     if not toks:
         return False
     src = {_stem(t) for t in re.findall(r"[a-z]+", text.lower())}
-    return sum(t in src for t in toks) / len(toks) >= min_frac
+    if sum(t in src for t in toks) / len(toks) >= min_frac:
+        return True
+    # FinQA source text sometimes fuses words ('europeancruiseguests'): fall back to the whole entity, spaces
+    # removed, appearing inside the block with spaces removed (strict: ALL tokens, in order).
+    squashed = re.sub(r"[^a-z]", "", text.lower())
+    joined = "".join(t for t in re.findall(r"[a-z]+", str(entity).lower()) if t not in _STOP and len(t) > 1)
+    return len(joined) >= 8 and (joined in squashed or joined.rstrip("s") in squashed)
 
 
 def unit_cues(s):
@@ -153,11 +163,21 @@ def unit_cues(s):
     return cues
 
 
-def unit_supported(unit, text):
+_SCALE = {"thousand", "million", "billion"}
+
+
+def unit_supported(unit, text, context_text=None):
+    """
+    %, $ cues must appear in the CITED block (they are properties of that number's own formatting). A SCALE word
+    (thousand/million/billion) may appear in the cited block OR anywhere in the evidence the model was shown
+    (context_text), because tables state their scale once, in a caption or the surrounding text, not in every row.
+    Found on the first real panel: 'unit_match' separated nothing, partly for this reason.
+    """
     declared, available = unit_cues(unit), unit_cues(text)
-    if "usd" in declared and "usd" not in available and (available & {"thousand", "million", "billion"}):
-        declared = declared - {"usd"}      # a '( in millions )' table caption implies currency; cells carry no '$'
-    return declared <= available
+    scales_anywhere = (available | (unit_cues(context_text) if context_text else set())) & _SCALE
+    if "usd" in declared and "usd" not in available and scales_anywhere:
+        declared = declared - {"usd"}      # a '( in millions )' caption implies currency; cells carry no '$'
+    return (declared - _SCALE) <= available and (declared & _SCALE) <= scales_anywhere
 
 
 def temporal_supported(time, text):
@@ -178,6 +198,7 @@ def _clean_id(source_id):
 
 def check_facts(facts, evidence_by_id):
     per_fact = []
+    all_text = " ".join(evidence_by_id.values())
     for f in facts or []:
         sid = _clean_id(f.get("source_id"))
         if sid.lower().startswith("const"):
@@ -191,13 +212,17 @@ def check_facts(facts, evidence_by_id):
                              "time": f.get("time")})
             continue
         value_ok = value_supported(f.get("value"), text)
+        time_in_block = temporal_supported(f.get("time", ""), text)
+        time_in_table = (not time_in_block and sid.startswith("table_")
+                         and temporal_supported(f.get("time", ""), all_text))
         per_fact.append({
             "source_id": sid, "cited_block_found": True,
             "entity_ok": entity_supported(f.get("entity", ""), text),
             "value_ok": value_ok,
             "value_magnitude_only": (not value_ok) and value_magnitude_supported(f.get("value"), text),
-            "unit_ok": unit_supported(f.get("unit", ""), text),
-            "time_ok": temporal_supported(f.get("time", ""), text),
+            "unit_ok": unit_supported(f.get("unit", ""), text, all_text),
+            "time_ok": time_in_block or time_in_table,
+            "time_via_table_context": bool(time_in_table),
             "time_na": na,
             "entity": f.get("entity"), "value": f.get("value"), "unit": f.get("unit"), "time": f.get("time"),
         })
@@ -214,6 +239,52 @@ def check_facts(facts, evidence_by_id):
 _STEP = re.compile(r"\s*([a-z_]+)\s*\(([^()]*)\)\s*(?:,|$)")
 
 
+_OPS = {"add", "subtract", "multiply", "divide", "exp", "greater", "table_max", "table_min", "table_sum",
+        "table_average"}
+
+
+def _split_top(s):
+    parts, depth, cur = [], 0, ""
+    for ch in s:
+        if ch == "," and depth == 0:
+            parts.append(cur.strip()); cur = ""
+            continue
+        depth += ch == "("
+        depth -= ch == ")"
+        cur += ch
+    parts.append(cur.strip())
+    return parts
+
+
+def flatten_nested(program):
+    """
+    'divide(subtract(645, 713), 713)' -> 'subtract(645, 713), divide(#0, 713)'. A purely syntactic, meaning-preserving
+    rewrite (post-order) of nested calls into FinQA's flat step list. Returns None if it is not a clean nested
+    expression. The prompt forbids nesting, so callers record that nesting happened (see decision diagnostics).
+    """
+    steps = []
+
+    def parse(expr):
+        m = re.fullmatch(r"([a-z_]+)\((.*)\)", expr.strip(), flags=re.S)
+        if not m or m.group(1) not in _OPS:
+            return expr.strip()                                   # plain atom
+        args = [parse(a) for a in _split_top(m.group(2))]
+        if m.group(1).startswith("table") and len(args) == 1:
+            args.append("none")
+        if len(args) != 2 or "" in args:
+            raise ValueError("arity")
+        steps.append(f"{m.group(1)}({args[0]}, {args[1]})")
+        return f"#{len(steps) - 1}"
+
+    try:
+        top = _split_top((program or "").strip())
+        for t in top:
+            parse(t)
+    except ValueError:
+        return None
+    return ", ".join(steps) if steps else None
+
+
 def normalize_program(program):
     """
     Canonical 'op(a, b), op(#0, c)' form, or None if the text is not a flat list of two-argument steps.
@@ -227,7 +298,7 @@ def normalize_program(program):
     while pos < len(s):
         m = _STEP.match(s, pos)
         if not m:
-            return None
+            return flatten_nested(s)
         op, args = m.group(1), [a.strip() for a in m.group(2).split(",")]
         if op.startswith("table") and len(args) == 1:
             args.append("none")
@@ -262,25 +333,72 @@ def program_literals(program):
     return lits
 
 
-def decision_consistency(program, answer, facts, table, rel_tol=0.01):
+_REF = re.compile(r"#(\d+)")
+
+
+def program_failure_reason(program):
+    """WHY a program text is not a valid flat DSL program (None if it looks structurally fine). Diagnostic only:
+    it answers 'was decision_match False because the model's procedure was malformed, or because our check was
+    too strict?'"""
+    s = (program or "").strip()
+    if not s:
+        return "no_program"
+    if re.search(r"\([^()]*\(", s):
+        return "nested_call"
+    steps = re.findall(r"([a-z_]+)\s*\(([^()]*)\)", s)
+    if not steps:
+        return "not_a_call_list"
+    for idx, (op, args) in enumerate(steps):
+        parts = [a.strip() for a in args.split(",")]
+        if op.startswith("table") and len(parts) == 1:
+            parts.append("none")
+        if len(parts) != 2 or "" in parts:
+            return f"wrong_arity:{op}({len(parts)} args)"
+        for a in parts:
+            m = _REF.fullmatch(a)
+            if m and int(m.group(1)) >= idx:
+                return f"forward_reference:{a}_in_step_{idx}"
+    return None
+
+
+def answer_failure_reason(answer):
+    a = str(answer or "").strip()
+    if re.fullmatch(r"#\d+", a):
+        return "answer_is_step_reference"
+    if "..." in a or "\u2026" in a:
+        return "answer_has_ellipsis"
+    if parse_answer(a)["kind"] == "unparsed":
+        return "answer_unparsed"
+    return None
+
+
+def decision_consistency(program, answer, facts, table, rel_tol=5e-4):
     diag = {"program_valid": False, "normalized_program": None, "executed": None,
-            "operands_grounded": False, "answer_consistent": False}
+            "operands_grounded": False, "answer_consistent": False, "failure": None}
     norm = normalize_program(program)
     diag["normalized_program"] = norm
     if norm is None:
+        diag["failure"] = program_failure_reason(program) or "program_not_normalizable"
         return False, diag
     off = _official()
     try:
         invalid, result = off.eval_program(off.program_tokenization(norm), table)
     except Exception:
+        diag["failure"] = program_failure_reason(program) or "execution_error"
         return False, diag
     if invalid:
+        # judge the NORMALIZED (flattened) program: nesting was already repaired, so what is left is usually a
+        # table op naming a row that is not in the table, or a bad step reference
+        diag["failure"] = program_failure_reason(norm) or "table_row_not_found_or_invalid_step"
         return False, diag
     diag["program_valid"], diag["executed"] = True, result
 
     fact_vals = [v for v in (coerce_number(f.get("value")) for f in facts or []) if v is not None]
+    # A plain 2 / 100 / -1 is exactly const_2 / const_100 / const_m1, which the DSL allows without evidence
+    # (the model often writes divide(#0, 2) for an average). Only these 17 gold-attested constants are exempt.
+    const_vals = [-1.0 if c == "m1" else float(c) for c in SAFE_CONSTS]
     diag["operands_grounded"] = all(
-        l is not None and any(math.isclose(l, v, rel_tol=1e-9, abs_tol=1e-9) for v in fact_vals)
+        l is not None and any(math.isclose(l, v, rel_tol=1e-9, abs_tol=1e-9) for v in fact_vals + const_vals)
         for l in program_literals(norm))
 
     parsed = parse_answer(answer)
@@ -289,7 +407,11 @@ def decision_consistency(program, answer, facts, table, rel_tol=0.01):
     elif parsed["kind"] == "number":
         diag["answer_consistent"] = any(
             math.isclose(v, result, rel_tol=rel_tol, abs_tol=1e-5) for _, v in candidate_values(parsed))
-    return bool(diag["answer_consistent"] and diag["operands_grounded"]), diag
+    ok = bool(diag["answer_consistent"] and diag["operands_grounded"])
+    if not ok:
+        diag["failure"] = (answer_failure_reason(answer) if not diag["answer_consistent"] else None) \
+            or ("answer_disagrees_with_program" if not diag["answer_consistent"] else "operand_not_in_facts")
+    return ok, diag
 
 
 def verify(facts, program, answer, evidence_by_id, table):

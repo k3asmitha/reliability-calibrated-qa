@@ -45,7 +45,10 @@ SCHEMA = {
     "required": ["evidence", "reasoning", "answer"],
 }
 
-_ANSWER_KEY_RE = re.compile(r'"answer"\s*:\s*"((?:[^"\\]|\\.)*)"')
+_UNUSABLE_CACHED = {"json_parse_error", "truncated_max_tokens"}
+MAX_OUTPUT_TOKENS = 2500   # 900 truncated 7 of 10 real v2 responses (the model wrote ~800 tokens of prose first)
+# the answer is normally a JSON string, but the model sometimes emits a bare number ("answer": 61.965): accept both
+_ANSWER_KEY_RE = re.compile(r'"answer"\s*:\s*(?:"((?:[^"\\]|\\.)*)"|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?))')
 
 SYSTEM_PROMPT = (
     "You answer financial numerical questions using only the "
@@ -91,17 +94,60 @@ def _get_text(response):
     return "\n".join(t for t in texts if t).strip()
 
 
-def _parse_json(text: str) -> dict:
+def _balanced_objects(text: str):
+    """Every top-level {...} span in `text`, string- and escape-aware (braces inside JSON strings are ignored)."""
+    spans, depth, start, in_str, esc = [], 0, None, False, False
+    for i, ch in enumerate(text):
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"' and depth > 0:
+            in_str = True
+        elif ch == "{":
+            if depth == 0:
+                start = i
+            depth += 1
+        elif ch == "}" and depth > 0:
+            depth -= 1
+            if depth == 0:
+                spans.append((start, i + 1))
+    return spans
+
+
+def _parse_json(text: str, required=()) -> dict:
+    """
+    Parse the model's JSON, tolerating what real Cohere output does (observed 2026-11: pages of prose such as
+    'We need to answer ...' BEFORE the JSON, and ```json fences).
+      1. whole text is JSON                      -> use it
+      2. else every balanced top-level {...}     -> take the LAST one that is a dict containing all `required`
+         keys (the final answer, not a draft quoted in the prose); fall back to the last dict.
+    Raises ValueError when nothing parses (e.g. the output was cut off before the JSON closed).
+    """
     try:
-        return json.loads(text)
-    except json.JSONDecodeError as exc:
-        start, end = text.find("{"), text.rfind("}")
-        if start != -1 and end > start:
-            try:
-                return json.loads(text[start:end + 1])
-            except json.JSONDecodeError:
-                pass
-        raise ValueError(f"unparseable model JSON: {exc}") from exc
+        whole = json.loads(text)
+        if isinstance(whole, dict):
+            return whole
+    except json.JSONDecodeError:
+        pass
+    found = []
+    for a, b in _balanced_objects(text):
+        try:
+            obj = json.loads(text[a:b])
+        except json.JSONDecodeError:
+            continue
+        if isinstance(obj, dict):
+            found.append(obj)
+    with_all = [o for o in found if set(required) <= o.keys()] if required else []
+    if with_all:
+        return with_all[-1]
+    if found:
+        return found[-1]
+    raise ValueError("unparseable model JSON: no complete JSON object found in the response")
 
 
 def _answer_span(lp_text: str):
@@ -109,7 +155,10 @@ def _answer_span(lp_text: str):
     last = None
     for m in _ANSWER_KEY_RE.finditer(lp_text):
         last = m
-    return None if last is None else (last.start(1), last.end(1))
+    if last is None:
+        return None
+    g = 1 if last.group(1) is not None else 2
+    return (last.start(g), last.end(g))
 
 
 # Characters that may legitimately share a token with the answer's first/last character
@@ -166,9 +215,10 @@ def _logprobs_in_span(items, lp_text: str, start: int, end: int):
     }
 
 
-def _failed(parsed, text, reason, diag=None):
+def _failed(parsed, text, reason, diag=None, finish_reason=None):
     out = {**(parsed or {}), "raw_confidence": None, "confidence_method": "logprob",
-           "alignment_failed": True, "alignment_reason": reason, "raw_text": text}
+           "alignment_failed": True, "alignment_reason": reason, "raw_text": text,
+           "finish_reason": finish_reason, "prose_before_json": not text.lstrip().startswith(("{", "```"))}
     if diag is not None:
         out["alignment_diagnostics"] = diag
     return out
@@ -177,16 +227,29 @@ def _failed(parsed, text, reason, diag=None):
 def process_response(response, required=("evidence", "reasoning", "answer")) -> dict:
     """Pure function: API-shaped response -> result dict. Fully unit-testable offline."""
     text = _get_text(response)
+    finish_reason = getattr(response, "finish_reason", None)
+    fr = str(finish_reason).upper() if finish_reason is not None else ""
+    prose_before = not text.lstrip().startswith(("{", "```"))
     try:
-        parsed = _parse_json(text)
+        parsed = _parse_json(text, required)
     except ValueError:
-        return _failed(None, text, "json_parse_error")
+        # finish_reason is authoritative for "cut off by max_tokens". Older cache lines never stored it, so when it
+        # is absent we only SUSPECT truncation (output stops without a closing brace); the reason stays
+        # json_parse_error. Both reasons are retried by the resume policy.
+        cut = "MAX_TOKENS" in fr or fr == "LENGTH"
+        out = _failed(None, text, "truncated_max_tokens" if cut else "json_parse_error", finish_reason=finish_reason)
+        out["prose_before_json"] = prose_before
+        out["truncation_suspected"] = bool(cut or (not fr and not text.rstrip().endswith("}")))
+        return out
 
     missing = set(required) - parsed.keys()
     if missing:
         return _failed(parsed, text, f"missing_fields:{sorted(missing)}")
     if not isinstance(parsed["answer"], str):
         parsed["answer"] = str(parsed["answer"])
+    if not parsed["answer"].strip():
+        # an empty answer string would otherwise be "scored" from the quote/brace tokens around it
+        return _failed(parsed, text, "empty_answer")
 
     items = getattr(response, "logprobs", None) or []
     if not items:
@@ -231,7 +294,8 @@ def process_response(response, required=("evidence", "reasoning", "answer")) -> 
     raw_confidence = math.exp(sum(token_logprobs) / len(token_logprobs))
     return {**parsed, "raw_confidence": raw_confidence, "confidence_method": "logprob",
             "alignment_failed": False, "alignment_reason": None,
-            "alignment_diagnostics": diag, "raw_text": text}
+            "alignment_diagnostics": diag, "raw_text": text, "finish_reason": finish_reason,
+            "prose_before_json": prose_before}
 
 
 # ---------------------------------------------------------------- paid-response cache
@@ -254,7 +318,9 @@ def _cache_load():
 def _cache_store(key, response):
     CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
     rec = {
-        "key": key, "model": MODEL, "ts": time.time(), "text": _get_text(response),
+        "key": key, "model": MODEL, "ts": time.time(), "max_tokens": MAX_OUTPUT_TOKENS, "text": _get_text(response),
+        "finish_reason": (str(getattr(response, "finish_reason", None))
+                          if getattr(response, "finish_reason", None) is not None else None),
         "items": [{"text": getattr(i, "text", ""), "logprobs": list(getattr(i, "logprobs", None) or [])}
                   for i in (getattr(response, "logprobs", None) or [])],
     }
@@ -266,6 +332,7 @@ def _response_from_cache(rec):
     return SimpleNamespace(
         message=SimpleNamespace(content=[SimpleNamespace(type="text", text=rec["text"])]),
         logprobs=[SimpleNamespace(text=i["text"], logprobs=i["logprobs"]) for i in rec["items"]],
+        finish_reason=rec.get("finish_reason"),
     )
 
 
@@ -296,7 +363,9 @@ REQUIRED_V2 = ("facts", "program", "reasoning", "answer")
 
 SYSTEM_PROMPT_V2 = (
     "You answer financial numerical questions using only the evidence blocks provided. "
-    "Return the result as JSON."
+    "Your ENTIRE response must be one JSON object and nothing else: the first character you write is '{' and the "
+    "last is '}'. Do not write any analysis, planning, restatement of the task, or markdown before or after the "
+    "JSON. Do your thinking inside the 'reasoning' field, in at most three short sentences."
 )
 
 USER_TEMPLATE_V2 = (
@@ -318,8 +387,9 @@ USER_TEMPLATE_V2 = (
     "const_10000, const_100000, const_1000000, const_1000000000, and const_m1 (which means -1); for example "
     "const_100 turns a ratio into a percent, and const_3 averages three numbers. "
     "Example: subtract(57.6, 52.3), divide(#0, 52.3)\n"
-    "3. reasoning: a short explanation. Do not introduce numbers that are not in facts.\n"
-    "4. answer: ONLY the final answer value that your program computes. Do not add explanation.\n\n"
+    "3. reasoning: at most three short sentences. Do not introduce numbers that are not in facts.\n"
+    "4. answer: ONLY the final answer value that your program computes. Do not add explanation. Write the number "
+    "itself: never use ellipses ('...'), and never write a step reference such as #2.\n\n"
     "For numerical questions, identify exactly what quantity is being asked. Distinguish carefully between:\n"
     "- absolute change = new value - old value\n"
     "- percentage-point change = new percentage - old percentage\n"
@@ -347,7 +417,11 @@ def _run(system_prompt, user_msg, schema, required, cache_key):
     if key:
         hit = _cache_load().get(key)
         if hit:
-            return {**process_response(_response_from_cache(hit), required), "from_cache": True}
+            cached = process_response(_response_from_cache(hit), required)
+            if cached.get("alignment_reason") not in _UNUSABLE_CACHED:
+                return {**cached, "from_cache": True}
+            # a truncated / unparseable response must not be replayed forever: re-call (the new line supersedes it)
+            print(f"[cache] unusable cached response ({cached.get('alignment_reason')}); calling the API again")
     check_and_increment(1, label=f"extract: {user_msg[-80:]!r}")
     response = _get_client().chat(
         model=MODEL,
@@ -356,7 +430,7 @@ def _run(system_prompt, user_msg, schema, required, cache_key):
         logprobs=True,
         thinking={"type": "disabled"},
         temperature=0.0,
-        max_tokens=900,
+        max_tokens=MAX_OUTPUT_TOKENS,
     )
     if key:
         _cache_store(key, response)  # persist BEFORE any processing can fail

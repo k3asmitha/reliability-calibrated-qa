@@ -101,3 +101,31 @@ def test_test_split_needs_the_flag_and_can_only_be_run_once():
             pass
         else:
             raise AssertionError("a second test run with a different config was allowed")
+
+
+from person_a_finqa.add_nli import build_nli_pair  # noqa: E402
+from person_a_finqa.export_nli_pairs import export  # noqa: E402
+
+
+def test_export_nli_pairs_matches_the_pipeline_construction_exactly():
+    with tempfile.TemporaryDirectory() as d:
+        prefix = _run_without_nli(d)
+        out = str(Path(d) / "pairs.jsonl")
+        n, skipped = export(prefix, out)
+        assert (n, skipped) == (1, 0)
+        pair = json.loads(Path(out).read_text().strip())
+        row = pl._read_sidecar(prefix + ".sidecar.jsonl")[EXAMPLE["id"]]
+        assert (pair["premise"], pair["hypothesis"]) == build_nli_pair(row)       # one source of truth
+        assert pair["premise_ids"] == ["table_1"] and pair["is_correct"] is True
+        assert set(pair) == {"id", "question", "answer", "premise", "hypothesis", "premise_ids",
+                             "premise_chars", "is_correct"}
+
+
+def test_sidecar_records_why_a_response_failed():
+    def llm(q, ev, key):
+        r = good_llm(q, ev, key)
+        r.update(raw_confidence=None, alignment_failed=True, alignment_reason="truncated_max_tokens",
+                 finish_reason="MAX_TOKENS", raw_text='{"facts": [' + "x" * 300)
+        return r
+    rec, side = pl.run_example(EXAMPLE, llm, k=3, scorer=overlap_scorer)
+    assert side["finish_reason"] == "MAX_TOKENS" and side["raw_text_len"] == 311 and len(side["raw_text_tail"]) == 200
