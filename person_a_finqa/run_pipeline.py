@@ -106,6 +106,15 @@ def main():
                     help="run only this many examples, drawn at random from the --n/--seed sample. Output files are "
                          "named by the FULL sample size, so a later bigger run resumes the same files and the cache "
                          "serves everything already paid for")
+    ap.add_argument("--retry-incomplete", action="store_true",
+                    help="also re-call the LLM for incomplete examples whose extraction was unusable (cut off, empty "
+                         "answer, bad JSON). Default: only API ERRORS are retried, because at temperature 0 an "
+                         "unusable response just comes back the same and wastes budget. Use this only after "
+                         "changing something that can change the response (e.g. max_tokens). NLI-only gaps are "
+                         "never retried (use add_nli.py)")
+    ap.add_argument("--reverify", action="store_true",
+                    help="FREE: re-run every example already in the cache through the CURRENT verification/matching "
+                         "code, with NO API calls and no budget use. Use after changing verification_v2.py")
     ap.add_argument("--out", default="")
     ap.add_argument("--spend", action="store_true", help="required for --provider cohere")
     ap.add_argument("--final-test", action="store_true", help="required to run test.json (once only)")
@@ -127,6 +136,31 @@ def main():
     if args.limit and args.limit < full_n:
         examples = random.Random(args.seed + 1).sample(examples, args.limit)
 
+    if args.reverify:
+        from llm import extraction as ex
+        from person_a_finqa.retrieval import get_documents, score_documents, select_evidence
+        keys = set(ex._cache_load())
+
+        def in_cache(e):        # same prompt => same key; a prompt change since the paid call means a miss
+            docs = get_documents(e, "sentence")
+            ev = select_evidence(docs, score_documents(e["qa"]["question"], docs, args.tokenizer), args.k)
+            return ex._cache_key(e["id"], ex.build_user_message_v2(ev, e["qa"]["question"]), ex.SYSTEM_PROMPT_V2) in keys
+        total = len(examples)
+        examples = [e for e in examples if in_cache(e)]
+        print(f"[reverify] {len(examples)}/{total} examples are in the cache under the CURRENT prompt; the rest are "
+              f"left untouched. No API calls will be made.")
+        out = args.out or output_prefix(ROOT, "cohere", Path(args.data).stem, full_n, args.seed, args.k)
+
+        def cache_only(q, ev, key):
+            k = ex._cache_key(key, ex.build_user_message_v2(ev, q), ex.SYSTEM_PROMPT_V2)
+            if k not in ex._cache_load():
+                raise RuntimeError(f"cache miss (prompt changed since this response was paid for): {key}")
+            return {**ex.process_response(ex._response_from_cache(ex._cache_load()[k]), ex.REQUIRED_V2),
+                    "from_cache": True}
+        sidecars = pl.run_many(examples, cache_only, out, force=True, k=args.k, tokenizer=args.tokenizer)
+        print(pl.summarize(sidecars))
+        return
+
     if args.provider == "cohere":
         from llm.call_budget import remaining
         if not args.spend:
@@ -139,14 +173,21 @@ def main():
     if split == "test" and args.limit:
         sys.exit("--limit is not allowed on the test split")
     check_test_guard(split, out, ROOT / "data" / "runs" / ".test_run_started", args.final_test)
-    sidecars = pl.run_many(examples, make_llm_fn(args.provider, args.model, args.max_tokens), out, k=args.k,
-                           tokenizer=args.tokenizer)
+    sidecars = pl.run_many(examples, make_llm_fn(args.provider, args.model, args.max_tokens), out,
+                           retry_incomplete=args.retry_incomplete, k=args.k, tokenizer=args.tokenizer)
     for s in sidecars:
         if s["status"] == "error":
             print(f"ERR  {s['id']}: {s['error']}")
         else:
             print(f"{s['status']:10s} correct={s['is_correct']!s:5s} ans={s['answer'][:18]!r:22s} "
                   f"verif={ {k: int(v) for k, v in s['verification'].items() if v is not None} } {s['id']}")
+    broken = [x for x in sidecars if x.get("alignment_reason") in ("json_parse_error", "truncated_max_tokens")]
+    if broken:
+        print("\nPARSE FAILURES (why the model output was not valid JSON):")
+        for x in broken:
+            print(f"  {x['id']}: reason={x['alignment_reason']} finish_reason={x.get('finish_reason')} "
+                  f"prose_before_json={x.get('prose_before_json')} chars={x.get('raw_text_len')} "
+                  f"tail={x.get('raw_text_tail', '')[-120:]!r}")
     print("\n" + pl.summarize(sidecars))
     print(f"\nwrote {out}.records.jsonl / .sidecar.jsonl")
 

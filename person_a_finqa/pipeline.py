@@ -132,6 +132,11 @@ def run_example(ex, llm_fn, k=15, tokenizer="regex", scorer=None, nli_fn=None):
         "raw_confidence": record["raw_confidence"],
         "verification_diagnostics": vdiag, "program": program, "answer": answer,
         "fact_sources": [f.get("source_id") for f in raw_facts], "nli_premise_ids": premise_ids,
+        "finish_reason": result.get("finish_reason"), "raw_text_len": len(result.get("raw_text") or ""),
+        "prose_before_json": result.get("prose_before_json"),
+        "truncation_suspected": result.get("truncation_suspected"),
+        "decision_failure": vdiag["decision"].get("failure"),
+        "raw_text_tail": (result.get("raw_text") or "")[-200:],
     }
     return record, sidecar
 
@@ -163,9 +168,41 @@ def _ensure_trailing_newline(path):
                 f.write(b"\n")
 
 
-def _load_done(sidecar_path):
-    """Ids whose latest row is not an error. Errored examples are retried on resume."""
-    return {i for i, r in _read_sidecar(sidecar_path).items() if r.get("status") != "error"}
+# Alignment reasons that mean "the LLM response itself was unusable". Only these justify another paid call.
+RETRY_ALIGNMENT_REASONS = ("json_parse_error", "truncated_max_tokens", "missing_fields")
+MAX_ATTEMPTS = 3          # per example, counting the first try; stops a stubborn example burning the monthly budget
+
+
+def needs_retry(row, retry_incomplete=False):
+    """
+    Resume policy. Cohere at temperature 0 is (almost) deterministic, so re-calling an example whose RESPONSE was
+    unusable (cut off at max_tokens, empty answer, bad JSON) just returns the same unusable response and burns budget
+    (measured: 40 of 400 train and 38 of 400 dev examples are in that state). So by default:
+      error                              -> retry  (network / rate limit / 5xx: the call never produced a response)
+      complete                           -> never
+      incomplete, ANY reason             -> do NOT retry (NLI-only gaps are filled for free by add_nli.py)
+    With retry_incomplete=True (CLI --retry-incomplete; use it only AFTER you changed something that can change the
+    response, e.g. max_tokens), incomplete rows whose extraction was unusable are retried too.
+    In every retry case the attempt cap applies.
+    """
+    status = row.get("status")
+    if status == "complete":
+        return False
+    if row.get("attempts", 1) >= MAX_ATTEMPTS:
+        return False
+    if status == "error":
+        return True
+    if not retry_incomplete:
+        return False
+    reason = str(row.get("alignment_reason") or "")
+    return bool(reason)
+
+
+def _load_done(sidecar_path, retry_incomplete=False):
+    """(done_ids, attempts_by_id). done = latest row exists and needs no retry."""
+    rows = _read_sidecar(sidecar_path)
+    done = {i for i, r in rows.items() if not needs_retry(r, retry_incomplete)}
+    return done, {i: r.get("attempts", 1) for i, r in rows.items()}
 
 
 def export_records(out_prefix):
@@ -188,18 +225,22 @@ def export_records(out_prefix):
     return n
 
 
-def run_many(examples, llm_fn, out_prefix, **kw):
-    """Resumable: ids already done (any non-error status) are skipped; errors are retried. Stops cleanly on a
-    budget stop or an authentication failure without losing finished work."""
+def run_many(examples, llm_fn, out_prefix, retry_incomplete=False, force=False, **kw):
+    """Resumable. Skips examples that are finished OR that failed only in a way a new LLM call cannot fix (see
+    needs_retry). Failed extractions are retried, up to MAX_ATTEMPTS. Stops cleanly on a budget stop or an
+    authentication failure without losing finished work."""
     prefix = Path(out_prefix)
     prefix.parent.mkdir(parents=True, exist_ok=True)
     side_path = Path(f"{prefix}.sidecar.jsonl")
     _ensure_trailing_newline(side_path)
-    done = _load_done(side_path)
+    done, attempts = _load_done(side_path, retry_incomplete)
+    if force:                       # --reverify: recompute everything from the cache (no API); attempts not incremented
+        done = set()
     sidecars = []
     for ex in examples:
         if ex["id"] in done:
             continue
+        n_attempt = attempts.get(ex["id"], 0) + 1
         try:
             record, sidecar = run_example(ex, llm_fn, **kw)
         except Exception as exc:  # one bad example must not kill a paid run
@@ -212,6 +253,9 @@ def run_many(examples, llm_fn, out_prefix, **kw):
                       f"Fix the API key and re-run. {msg[:160]}")
                 break
             record, sidecar = None, {"id": ex["id"], "status": "error", "error": msg[:300]}
+        sidecar["attempts"] = attempts.get(ex["id"], 1) if force else n_attempt
+        if n_attempt > 1 and not force:
+            sidecar["retried"] = True
         with open(side_path, "a", encoding="utf-8") as f:       # ONE write commits sidecar + record together
             f.write(json.dumps({**sidecar, "record": record}, default=str) + "\n")
         sidecars.append(sidecar)
@@ -228,7 +272,7 @@ def summarize(sidecars):
         by[s["status"]] = by.get(s["status"], 0) + 1
     ok = [s for s in sidecars if s["status"] != "error"]
     pct = lambda c, t: f"{c}/{t} ({100 * c / t:.0f}%)" if t else "n/a"  # noqa: E731
-    lines = [f"examples: {n} | status: {by}"]
+    lines = [f"examples: {n} | status: {by} | retried this run: {sum(1 for s in sidecars if s.get('retried'))}"]
     if not ok:
         return "\n".join(lines)
     align_fail = sum(1 for s in ok if s.get("alignment_reason"))

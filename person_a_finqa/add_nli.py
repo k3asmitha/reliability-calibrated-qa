@@ -22,6 +22,20 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from person_a_finqa.pipeline import _ensure_trailing_newline, _read_sidecar, export_records  # noqa: E402
 
 
+def build_nli_pair(row):
+    """(premise, hypothesis) exactly as the pipeline defines them, or None if there is nothing to check.
+    premise    = the evidence blocks the model CITED in its facts (row['nli_premise_ids']), joined by a space
+    hypothesis = 'The answer to the question "<question>" is <answer>.'"""
+    rec = row.get("record")
+    if not rec:
+        return None
+    by_id = {e["doc_id"]: e["text"] for e in rec.get("evidence", [])}
+    premise = " ".join(by_id[i] for i in (row.get("nli_premise_ids") or []) if i in by_id)
+    if not premise.strip() or not str(row.get("answer", "")).strip():
+        return None
+    return premise, f'The answer to the question "{rec["question"]}" is {row.get("answer", "")}.'
+
+
 def add_nli(out_prefix, nli_fn):
     side_path = Path(f"{out_prefix}.sidecar.jsonl")
     rows = _read_sidecar(side_path)
@@ -32,14 +46,12 @@ def add_nli(out_prefix, nli_fn):
             reasons = list(row.get("incomplete_reasons") or [])
             if row.get("status") == "error" or "nli_missing" not in reasons or not row.get("record"):
                 continue
-            rec = row["record"]
-            by_id = {e["doc_id"]: e["text"] for e in rec.get("evidence", [])}
-            premise = " ".join(by_id[i] for i in (row.get("nli_premise_ids") or []) if i in by_id)
-            if not premise.strip():
+            pair = build_nli_pair(row)
+            if pair is None:
                 skipped_no_premise += 1
                 continue
-            hypothesis = f'The answer to the question "{rec["question"]}" is {row.get("answer", "")}.'
-            score = float(nli_fn(premise, hypothesis))
+            score = float(nli_fn(*pair))
+            rec = row["record"]
             rec["verification"]["nli_entailment"] = score
             row["verification"]["nli_entailment"] = score
             row["incomplete_reasons"] = [r for r in reasons if r != "nli_missing"]

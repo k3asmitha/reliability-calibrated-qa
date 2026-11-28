@@ -152,7 +152,7 @@ def test_normalize_program_fixes_spacing_and_one_arg_table_ops():
         "subtract(52.4, 32.1), divide(#0, 32.1), multiply(#1, const_100)"
     assert normalize_program("divide(160,345),multiply(#0,const_100)") == "divide(160, 345), multiply(#0, const_100)"
     assert normalize_program("table_average(operating margin)") == "table_average(operating margin, none)"
-    assert normalize_program("add(add(1, 2), 3)") is None           # nested call is not DSL
+    assert normalize_program("add(add(1, 2), 3)") == "add(1, 2), add(#0, 3)"   # nesting is flattened (meaning-preserving)
     assert normalize_program("") is None and normalize_program("sum all the things") is None
 
 
@@ -182,3 +182,18 @@ def test_standard_constants_still_need_no_fact():
 def test_operand_sign_must_match_fact_sign():
     ok, d = decision_consistency("subtract(-5, 3)", "-8", [fact(value=5), fact(value=3)], TABLE)
     assert not d["operands_grounded"] and not ok
+
+
+def test_scale_word_may_come_from_another_shown_block_but_percent_may_not():
+    row_block = "the balance of pension adjustments is -1137 ( 1137 ) ;"          # no scale in the cited row
+    caption_block = "( in thousands ) the table below lists balances ;"          # table caption elsewhere
+    ctx = row_block + " " + caption_block
+    assert not unit_supported("thousands", row_block)                            # old behaviour: false negative
+    assert unit_supported("thousands", row_block, ctx)
+    assert not unit_supported("percent", row_block, ctx + " 12.5%")              # % must be in the cited block
+
+
+def test_check_facts_uses_all_shown_blocks_for_scale():
+    ev = {"table_1": "the net sales of 2007 is 385 ;", "text_0": "amounts are in thousands of dollars ."}
+    r = check_facts([fact(entity="net sales", value=385, unit="thousands", time="2007", sid="table_1")], ev)
+    assert r["unit_match"] is True

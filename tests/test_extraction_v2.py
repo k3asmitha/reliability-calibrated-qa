@@ -66,3 +66,47 @@ def test_prompt_pins_the_formatting_failures_seen_in_the_groq_panel():
                    "ONLY a step that already appeared", "Never put one call inside",
                    "table_average(net sales, none)", "const_1000000", "minus sign or in parentheses"):
         assert needle in m, needle
+
+
+import tempfile  # noqa: E402
+
+
+def test_truncated_response_is_named_as_truncation():
+    resp = SimpleNamespace(message=SimpleNamespace(content=[SimpleNamespace(type="text", text='{"facts": [{"entity": "x", "val')]),
+                           logprobs=[], finish_reason="MAX_TOKENS")
+    r = ex.process_response(resp, ex.REQUIRED_V2)
+    assert r["alignment_failed"] and r["alignment_reason"] == "truncated_max_tokens"
+    assert r["finish_reason"] == "MAX_TOKENS" and r["raw_text"].startswith('{"facts"')
+
+
+def test_unusable_cached_response_is_recalled_not_replayed_forever():
+    bad = SimpleNamespace(message=SimpleNamespace(content=[SimpleNamespace(type="text", text='{"facts": [{"ent')]),
+                          logprobs=[], finish_reason="MAX_TOKENS")
+    good = build_v2(["10", ".", "1337", "%"], [-0.1, -0.1, -0.2, -0.2])
+    calls = []
+
+    class FakeClient:
+        def chat(self, **kw):
+            calls.append(kw["max_tokens"])
+            return good
+    old = (ex.CACHE_PATH, ex._get_client, ex.check_and_increment)
+    with tempfile.TemporaryDirectory() as d:
+        ex.CACHE_PATH = Path(d) / "c.jsonl"
+        ex._get_client = lambda: FakeClient()
+        ex.check_and_increment = lambda *a, **k: None
+        try:
+            key = ex._cache_key("id1", "MSG", ex.SYSTEM_PROMPT_V2)
+            ex._cache_store(key, bad)                                              # the truncated response is on disk
+            first = ex._run(ex.SYSTEM_PROMPT_V2, "MSG", ex.SCHEMA_V2, ex.REQUIRED_V2, "id1")
+            assert first["from_cache"] is False and not first["alignment_failed"] and len(calls) == 1
+            second = ex._run(ex.SYSTEM_PROMPT_V2, "MSG", ex.SCHEMA_V2, ex.REQUIRED_V2, "id1")
+            assert second["from_cache"] is True and len(calls) == 1                 # the GOOD one is now served free
+        finally:
+            ex.CACHE_PATH, ex._get_client, ex.check_and_increment = old
+    assert calls[0] == ex.MAX_OUTPUT_TOKENS >= 2000
+
+
+def test_prompt_forbids_ellipsis_and_step_reference_answers_and_long_reasoning():
+    m = ex.build_user_message_v2([{"id": "table_1", "text": "x"}], "q?")
+    for needle in ("at most three short sentences", "never use ellipses", "step reference such as #2"):
+        assert needle in m, needle
