@@ -2,160 +2,74 @@
 
 ## 1. Objective
 
-Confidence calibration aims to make predicted confidence correspond to observed correctness frequency.
+Confidence calibration aims to make predicted confidence correspond to observed correctness frequency. Calibration does not improve answer generation; it improves the interpretation of model confidence and supports selective answering.
 
-For example, among answers assigned confidence 0.80, approximately 80% should be correct over a sufficiently large representative set.
+## 2. Approved FinQA calibrator
 
-Calibration does not improve the answer-generation model itself. It improves the interpretation of confidence.
-
-## 2. Current calibrator
-
-Implementation:
-
-`calibration/calibrator.py`
-
-Model: Logistic Regression
-
-Current input feature:
+The approved final feature set is a seven-feature logistic regression model, in this exact order:
 
 - `raw_confidence`
+- `retrieval_score`
+- `retrieval_margin`
+- `entity_match`
+- `unit_match`
+- `temporal_match`
+- `decision_match`
 
-Target:
+`nli_entailment` is excluded under the project's NLI feature policy. The calibrated raw-only model is the baseline; the eight-feature model including NLI is diagnostic only.
 
-- `is_correct` (binary: 0 or 1)
+Implementation: `calibration/feature_calibrator.py`.
 
-The current implementation uses one feature only. Retrieval scores, NLI scores, verification flags, and other features are not currently included in the calibrator.
+Preprocessing and estimator: `StandardScaler` followed by `LogisticRegression(random_state=42, max_iter=3000)`. Both scaler and classifier are fitted on train data only.
 
-## 3. Input requirements
+## 3. Data and incomplete records
 
-Each calibration example must contain:
+| Split | Complete | Original total | Incomplete |
+|---|---:|---:|---:|
+| Train | 348 | 400 | 52 |
+| Dev | 355 | 400 | 45 |
 
-| Field | Description |
-|---|---|
-| `raw_confidence` | Original model confidence in range [0,1] |
-| `is_correct` | Ground-truth correctness label, 0 or 1 |
+Only complete rows with valid features and `is_correct` are used for fitting or correctness-conditioned metrics. Incomplete rows are not assigned an artificial confidence or correctness label. For deployment coverage and abstention, the original denominator of 400 is retained, and every incomplete row counts as an abstention.
 
-Inputs must be:
+Train and dev IDs must be disjoint. The freeze script validates row counts, required columns, finite feature values, binary labels, unique IDs, and split disjointness.
 
-- Non-empty
-- Finite
-- Correctly aligned
-- Confidence values within [0,1]
-- Binary correctness labels
-- Contain both classes during model fitting
+## 4. Fit, threshold selection, and freeze
 
-Invalid input is rejected.
+1. Fit scaler and logistic regression on the 348 complete train rows.
+2. Predict confidence on the 355 complete dev rows.
+3. Select the threshold on dev to maximize accepted examples subject to the approved primary observed selective-risk constraint of ≤20%.
+4. Retain the 10% result as a stricter reference, including an infeasible/no-accepted result if appropriate.
+5. Freeze the fitted estimator and threshold; record input hashes, feature order, scaler parameters, coefficients, software versions, and dev operating point.
+6. Person A evaluates FinQA test once after receiving the frozen artifact. Test data must not be used for fitting, threshold selection, or configuration changes.
 
-## 4. Dataset split protocol
+The executable freeze procedure is:
 
-Use separate splits for the following purposes:
+```powershell
+python experiments\calibration\freeze_finqa_calibrator.py
+```
 
-### Training split
+It writes `data/runs/frozen_finqa_calibrator.joblib` and `data/runs/frozen_finqa_calibration.json`.
 
-Used to fit the calibration model.
+## 5. Approved dev operating point
 
-### Development split
+For the seven-feature model, the approved threshold is expected to be `0.6247142309429168`. On dev, it accepts 36/400 examples (9.00% coverage), with 7 errors among 36 accepted answers (19.44% observed selective risk). The 45 incomplete dev examples count as abstentions. This is an observed dev result, not a guarantee of test performance.
 
-Used for model selection and selecting an abstention threshold, if applicable.
+At the stricter 10% target, no non-empty accepted set satisfies the constraint for this model. Report zero coverage and no selected threshold; do not imply that the 10% target was achieved.
 
-### Test split
+## 6. Metric comparison and trade-off
 
-Used only for final evaluation.
+The seven-feature model improves dev Brier (0.1630 vs 0.1694), NLL (0.4873 vs 0.4933), and deployment AURC (0.4027 vs 0.4354) relative to calibrated raw-only. Raw-only has better ECE (0.0502 vs 0.0773). Report this trade-off explicitly; do not claim the seven-feature model wins every metric.
 
-The test set must not be used to fit the calibrator, select the threshold, or modify system parameters.
-
-## 5. Fitting and freezing
-
-1. Collect eligible training records.
-2. Fit the calibrator on training data only.
-3. Evaluate candidate decisions and thresholds on development data.
-4. Select the threshold according to the predefined objective.
-5. Freeze the calibrator and selected threshold.
-6. Evaluate once on the held-out test split.
-
-After freezing, additional fitting must be rejected.
-
-Implementation supports a `freeze()` operation and prevents fitting after freezing.
-
-## 6. Incomplete records
-
-Records marked incomplete must not be silently discarded.
-
-Report:
-
-- Total records processed
-- Complete records
-- Incomplete records
-- Incomplete rate
-- Breakdown of incomplete reasons
-
-Incomplete records must be excluded from calibration fitting when required calibration inputs or correctness labels are unavailable or invalid.
-
-For final evaluation, report completeness separately from accuracy and calibration metrics.
-
-Do not treat missing confidence as zero confidence.
-
-Do not treat missing NLI as an NLI score of zero.
+The eight-feature NLI model is diagnostic only. The uncalibrated raw-confidence model and calibrated raw-only model remain comparison baselines.
 
 ## 7. Metrics
 
-### Brier Score
+Report Brier score, NLL, ECE (10 bins), full deployment risk-coverage curve, deployment AURC, bootstrap 95% confidence intervals (at least 1,000 resamples), and operating-point risk, coverage, accepted count, and abstentions. Calibration metrics on complete rows and deployment coverage over the full denominator must be clearly distinguished.
 
-Measures squared error between predicted confidence and observed correctness.
+## 8. Post-freeze and cross-domain evaluation
 
-Lower is better.
+Do not refit the FinQA calibrator or reselect its threshold after FinQA test or EI evaluation. Person B's EI test outputs are evaluated through the frozen FinQA calibrator and threshold for zero-shot transfer, as specified in Locked v2. Report domain-specific metrics and uncertainty; do not recalibrate on EI test.
 
-### Negative Log-Likelihood (NLL)
+## 9. Freeze status
 
-Penalizes confident incorrect predictions strongly.
-
-Lower is better.
-
-### Expected Calibration Error (ECE)
-
-Measures the weighted discrepancy between average confidence and observed accuracy across confidence bins.
-
-Lower is better.
-
-### AURC
-
-Area under the risk-coverage curve. Evaluates selective prediction as low-confidence predictions are rejected.
-
-Lower is better.
-
-### Bootstrap confidence intervals
-
-Use bootstrap resampling to quantify uncertainty in metric estimates.
-
-Report the point estimate and 95% confidence interval.
-
-## 8. Domain comparison
-
-When comparing FinQA and Evidence Inference:
-
-- Compute the metrics independently for each domain.
-- Report the difference between domains.
-- Use uncertainty estimates when comparing results.
-- Avoid concluding that one domain is better based only on a small numerical difference.
-
-## 9. Current limitations
-
-- Current calibrator uses raw confidence as its sole feature.
-- Calibration performance on a sufficiently large real pipeline dataset has not yet been established.
-- The calibration protocol requires eligible records with valid confidence and correctness labels.
-- Threshold selection objective still needs to be agreed upon and explicitly fixed before final evaluation.
-- The current API smoke test is diagnostic only and must not be treated as a final calibration dataset.
-
-## 10. Status
-
-Calibration implementation: Completed.
-
-Metric utilities: Implemented and unit-tested.
-
-Calibrator validation and freezing: Implemented and unit-tested.
-
-Real-data calibration evaluation: Pending eligible dataset.
-
-Final threshold selection: Pending agreed objective and development data.
-
-Final test evaluation: Pending frozen pipeline and held-out data.
+The approved model/threshold decision is authorized. The estimator is operationally frozen only after the joblib artifact and matching metadata JSON are generated and verified. The metadata JSON is the authoritative record. Test evaluation remains pending until Person A receives and confirms the frozen artifact.

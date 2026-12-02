@@ -1,0 +1,284 @@
+{
+  "protocol": "Week 5; train-fit/dev-threshold; test not accessed",
+  "train": {
+    "complete_n": 348,
+    "deployment_total_n": 400,
+    "incomplete_n": 52
+  },
+  "dev": {
+    "complete_n": 355,
+    "deployment_total_n": 400,
+    "incomplete_n": 45
+  },
+  "models": {
+    "uncalibrated_raw_confidence": {
+      "complete_n": 355,
+      "deployment_total_n": 400,
+      "brier": 0.3443864666630996,
+      "nll": 1.4648418311816302,
+      "ece_10_bins": 0.41668925033284154,
+      "aurc_complete_only": 0.490626726535006,
+      "aurc_deployment_denominator": 0.4354312197998178,
+      "bootstrap_95pct_ci_n1000": {
+        "brier": {
+          "point_estimate": 0.3443864666630996,
+          "lower": 0.308884585535883,
+          "upper": 0.3808735018407634,
+          "confidence_level": 0.95,
+          "n_bootstrap": 1000
+        },
+        "nll": {
+          "point_estimate": 1.4648418311816302,
+          "lower": 1.2509479389487923,
+          "upper": 1.705755439443265,
+          "confidence_level": 0.95,
+          "n_bootstrap": 1000
+        },
+        "ece_10_bins": {
+          "point_estimate": 0.41668925033284154,
+          "lower": 0.3762663946319356,
+          "upper": 0.46031826061451253,
+          "confidence_level": 0.95,
+          "n_bootstrap": 1000
+        },
+        "aurc_deployment_denominator": {
+          "point_estimate": 0.4354312197998178,
+          "lower": 0.3775101756273238,
+          "upper": 0.5021759119593766,
+          "confidence_level": 0.95,
+          "n_bootstrap": 1000
+        }
+      },
+      "threshold_risk_10pct": {
+        "threshold": 0.9999990463265948,
+        "total_examples": 400,
+        "complete_examples": 355,
+        "incomplete_examples": 45,
+        "accepted": 3,
+        "errors_among_accepted": 0,
+        "risk": 0.0,
+        "coverage": 0.0075,
+        "abstained": 397,
+        "abstention_rate": 0.9925,
+        "risk_target": 0.1,
+        "constraint_met": true
+      },
+      "threshold_risk_20pct": {
+        "threshold": 0.9999990463265948,
+        "total_examples": 400,
+        "complete_examples": 355,
+        "incomplete_examples": 45,
+        "accepted": 3,
+        "errors_among_accepted": 0,
+        "risk": 0.0,
+        "coverage": 0.0075,
+        "abstained": 397,
+        "abstention_rate": 0.9925,
+        "risk_target": 0.2,
+        "constraint_met": true
+      }
+    },
+    "calibrated_raw_only": {
+      "complete_n": 355,
+      "deployment_total_n": 400,
+      "brier": 0.16935925115525893,
+      "nll": 0.49326563047829436,
+      "ece_10_bins": 0.05020289323118909,
+      "aurc_complete_only": 0.490626726535006,
+      "aurc_deployment_denominator": 0.4354312197998178,
+      "bootstrap_95pct_ci_n1000": {
+        "brier": {
+          "point_estimate": 0.16935925115525893,
+          "lower": 0.15234340809995167,
+          "upper": 0.18756725162474264,
+          "confidence_level": 0.95,
+          "n_bootstrap": 1000
+        },
+        "nll": {
+          "point_estimate": 0.49326563047829436,
+          "lower": 0.4509955243529401,
+          "upper": 0.5387583344388973,
+          "confidence_level": 0.95,
+          "n_bootstrap": 1000
+        },
+        "ece_10_bins": {
+          "point_estimate": 0.05020289323118909,
+          "lower": 0.030629681659111303,
+          "upper": 0.09867848967408856,
+          "confidence_level": 0.95,
+          "n_bootstrap": 1000
+        },
+        "aurc_deployment_denominator": {
+          "point_estimate": 0.4354312197998178,
+          "lower": 0.3775101756273238,
+          "upper": 0.5021759119593766,
+          "confidence_level": 0.95,
+          "n_bootstrap": 1000
+        }
+      },
+      "threshold_risk_10pct": {
+        "threshold": 0.55091581498173,
+        "total_examples": 400,
+        "complete_examples": 355,
+        "incomplete_examples": 45,
+        "accepted": 3,
+        "errors_among_accepted": 0,
+        "risk": 0.0,
+        "coverage": 0.0075,
+        "abstained": 397,
+        "abstention_rate": 0.9925,
+        "risk_target": 0.1,
+        "constraint_met": true
+      },
+      "threshold_risk_20pct": {
+        "threshold": 0.55091581498173,
+        "total_examples": 400,
+        "complete_examples": 355,
+        "incomplete_examples": 45,
+        "accepted": 3,
+        "errors_among_accepted": 0,
+        "risk": 0.0,
+        "coverage": 0.0075,
+        "abstained": 397,
+        "abstention_rate": 0.9925,
+        "risk_target": 0.2,
+        "constraint_met": true
+      }
+    },
+    "calibrated_7_features_no_nli": {
+      "complete_n": 355,
+      "deployment_total_n": 400,
+      "brier": 0.16297411199884757,
+      "nll": 0.4872698599880335,
+      "ece_10_bins": 0.07732322658922397,
+      "aurc_complete_only": 0.45234897050250217,
+      "aurc_deployment_denominator": 0.4027097113209706,
+      "bootstrap_95pct_ci_n1000": {
+        "brier": {
+          "point_estimate": 0.16297411199884757,
+          "lower": 0.14361412483152938,
+          "upper": 0.18406705344019925,
+          "confidence_level": 0.95,
+          "n_bootstrap": 1000
+        },
+        "nll": {
+          "point_estimate": 0.4872698599880335,
+          "lower": 0.43502434999657796,
+          "upper": 0.5443932657374826,
+          "confidence_level": 0.95,
+          "n_bootstrap": 1000
+        },
+        "ece_10_bins": {
+          "point_estimate": 0.07732322658922397,
+          "lower": 0.0538397515720036,
+          "upper": 0.12483982795762995,
+          "confidence_level": 0.95,
+          "n_bootstrap": 1000
+        },
+        "aurc_deployment_denominator": {
+          "point_estimate": 0.4027097113209706,
+          "lower": 0.34549983899055353,
+          "upper": 0.4698448515267867,
+          "confidence_level": 0.95,
+          "n_bootstrap": 1000
+        }
+      },
+      "threshold_risk_10pct": {
+        "threshold": null,
+        "total_examples": 400,
+        "complete_examples": 355,
+        "incomplete_examples": 45,
+        "accepted": 0,
+        "errors_among_accepted": 0,
+        "risk": null,
+        "coverage": 0.0,
+        "abstained": 400,
+        "abstention_rate": 1.0,
+        "risk_target": 0.1,
+        "constraint_met": false
+      },
+      "threshold_risk_20pct": {
+        "threshold": 0.6247142309429168,
+        "total_examples": 400,
+        "complete_examples": 355,
+        "incomplete_examples": 45,
+        "accepted": 36,
+        "errors_among_accepted": 7,
+        "risk": 0.19444444444444445,
+        "coverage": 0.09,
+        "abstained": 364,
+        "abstention_rate": 0.91,
+        "risk_target": 0.2,
+        "constraint_met": true
+      }
+    },
+    "diagnostic_8_features_with_nli": {
+      "complete_n": 355,
+      "deployment_total_n": 400,
+      "brier": 0.16272586936432948,
+      "nll": 0.48792599600702974,
+      "ece_10_bins": 0.06412210962219193,
+      "aurc_complete_only": 0.4516180859176513,
+      "aurc_deployment_denominator": 0.40081105125191546,
+      "bootstrap_95pct_ci_n1000": {
+        "brier": {
+          "point_estimate": 0.16272586936432948,
+          "lower": 0.1436286411347845,
+          "upper": 0.18412118897425186,
+          "confidence_level": 0.95,
+          "n_bootstrap": 1000
+        },
+        "nll": {
+          "point_estimate": 0.48792599600702974,
+          "lower": 0.43501631862856555,
+          "upper": 0.5460429646929388,
+          "confidence_level": 0.95,
+          "n_bootstrap": 1000
+        },
+        "ece_10_bins": {
+          "point_estimate": 0.06412210962219193,
+          "lower": 0.04932889508085537,
+          "upper": 0.11683349964597296,
+          "confidence_level": 0.95,
+          "n_bootstrap": 1000
+        },
+        "aurc_deployment_denominator": {
+          "point_estimate": 0.40081105125191546,
+          "lower": 0.3437459534039712,
+          "upper": 0.46899077102511605,
+          "confidence_level": 0.95,
+          "n_bootstrap": 1000
+        }
+      },
+      "threshold_risk_10pct": {
+        "threshold": 0.8126366646640895,
+        "total_examples": 400,
+        "complete_examples": 355,
+        "incomplete_examples": 45,
+        "accepted": 1,
+        "errors_among_accepted": 0,
+        "risk": 0.0,
+        "coverage": 0.0025,
+        "abstained": 399,
+        "abstention_rate": 0.9975,
+        "risk_target": 0.1,
+        "constraint_met": true
+      },
+      "threshold_risk_20pct": {
+        "threshold": 0.6536836963882158,
+        "total_examples": 400,
+        "complete_examples": 355,
+        "incomplete_examples": 45,
+        "accepted": 25,
+        "errors_among_accepted": 5,
+        "risk": 0.2,
+        "coverage": 0.0625,
+        "abstained": 375,
+        "abstention_rate": 0.9375,
+        "risk_target": 0.2,
+        "constraint_met": true
+      }
+    }
+  },
+  "decision_note": "The no-NLI seven-feature model is the planned final candidate because Person A's handoff reports near-zero NLI association and the locked policy says to drop NLI. The with-NLI model is diagnostic only. No model or threshold is frozen by this script."
+}

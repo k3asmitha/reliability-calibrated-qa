@@ -1,0 +1,110 @@
+{
+  "status": "FROZEN",
+  "protocol": "FinQA Week 5; train-fit/dev-threshold; test not accessed",
+  "model_artifact": "frozen_finqa_calibrator.joblib",
+  "model_sha256": "c6102546f915a033e0841e11913e0926d459691c5e14d55196e62681accfee33",
+  "feature_names_in_order": [
+    "raw_confidence",
+    "retrieval_score",
+    "retrieval_margin",
+    "entity_match",
+    "unit_match",
+    "temporal_match",
+    "decision_match"
+  ],
+  "preprocessing": "StandardScaler fitted on train records only",
+  "estimator": "sklearn Pipeline(StandardScaler, LogisticRegression)",
+  "logistic_regression": {
+    "class_order": [
+      0,
+      1
+    ],
+    "coefficient_for_class_1": [
+      1.2755901007505797,
+      0.4329005541698403,
+      -0.31529390216605385,
+      0.24014303209702517,
+      0.4338811331203895,
+      -0.12901776718539668,
+      0.22316094565548475
+    ],
+    "intercept_for_class_1": -1.1876780621401255,
+    "random_state": 42,
+    "max_iter": 3000
+  },
+  "scaler": {
+    "mean": [
+      0.7629154584684166,
+      13.160018591427859,
+      4.061726117447924,
+      0.7586206896551724,
+      0.9339080459770115,
+      0.9051724137931034,
+      0.3074712643678161
+    ],
+    "scale": [
+      0.2384348875128354,
+      7.4126546031911635,
+      4.843625861236643,
+      0.4279197808962358,
+      0.24844276531308265,
+      0.2929766459994206,
+      0.4614462980194684
+    ],
+    "var": [
+      0.05685119558325847,
+      54.94744826621115,
+      23.46071148364041,
+      0.18311533888228243,
+      0.061723807636411464,
+      0.0858353151010698,
+      0.21293268595587203
+    ]
+  },
+  "training": {
+    "complete_n": 348,
+    "deployment_total_n": 400,
+    "incomplete_n_counted_as_abstentions_for_completeness": 52,
+    "correct_n": 109,
+    "incorrect_n": 239,
+    "csv": "data\\runs\\cohere_train_n400_seed13_k15.calibration.csv",
+    "csv_sha256": "ea8dd66be3b5026343510285f9af80651e3d3ed3fe48e05c569ae096bf11f830"
+  },
+  "development": {
+    "complete_n": 355,
+    "deployment_total_n": 400,
+    "incomplete_n_counted_as_abstentions": 45,
+    "correct_n": 118,
+    "incorrect_n": 237,
+    "csv": "data\\runs\\cohere_dev_n400_seed13_k15.calibration.csv",
+    "csv_sha256": "3c80caba0106ea80a031fd2012fb07d25efaeae44c4045b43a7a91b8ec8c3b3a"
+  },
+  "threshold_selection": {
+    "objective": "maximize accepted dev examples subject to observed selective risk <= 0.20",
+    "primary_max_selective_risk": 0.2,
+    "stricter_reference_max_selective_risk": 0.1,
+    "threshold": 0.6247142309429168,
+    "total_examples": 400,
+    "complete_examples": 355,
+    "incomplete_examples": 45,
+    "accepted": 36,
+    "errors_among_accepted": 7,
+    "risk": 0.19444444444444445,
+    "coverage": 0.09,
+    "abstained": 364,
+    "abstention_rate": 0.91,
+    "risk_target": 0.2,
+    "constraint_met": true,
+    "interpretation": "Observed development-set operating point; not a guarantee of test risk or coverage."
+  },
+  "test_evaluation": {
+    "accessed_during_fit_or_threshold_selection": false,
+    "status": "NOT RUN; Person A to run once after receiving this frozen artifact"
+  },
+  "software": {
+    "python": "3.11.9",
+    "numpy": "2.4.6",
+    "scikit_learn": "1.9.1",
+    "joblib": "1.6.0"
+  }
+}
