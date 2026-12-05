@@ -13,3 +13,9 @@ data/evidence_inference/
 # IDE and test files
 .vscode/
 .pytest_cache/
+
+# Person B: local Evidence Inference archive
+person_b_ei/data/
+
+# Person B: generated retrieval review outputs
+data/runs/person_b_ei_top10_review*.txt
