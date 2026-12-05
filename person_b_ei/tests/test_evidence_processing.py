@@ -19,6 +19,8 @@ def test_packet_preserves_retrieved_passages_and_offsets():
         "query": "pain treatment A treatment B",
         "retrieval_score": 4.25,
         "retrieval_margin": 1.5,
+        "retrieval_complete": True,
+        "incomplete_reason": None,
         "retrieved_passages": [
             {
                 "rank": 1,
@@ -64,6 +66,8 @@ def test_packet_preserves_retrieved_passages_and_offsets():
     assert packet["retrieval"]["retrieval_score"] == 4.25
     assert packet["retrieval"]["retrieval_margin"] == 1.5
     assert packet["retrieval"]["retrieval_available"] is True
+    assert packet["retrieval"]["retrieval_complete"] is True
+    assert packet["retrieval"]["incomplete_reason"] is None
 
 
 def test_packet_does_not_leak_gold_or_annotation_fields():
@@ -84,6 +88,8 @@ def test_packet_does_not_leak_gold_or_annotation_fields():
         "query": "blood pressure drug A placebo",
         "retrieval_score": 3.0,
         "retrieval_margin": 0.5,
+        "retrieval_complete": True,
+        "incomplete_reason": None,
         "retrieved_passages": [
             {
                 "rank": 1,
@@ -140,12 +146,16 @@ def test_empty_retrieval_is_unavailable():
         "query": "mortality treatment A control",
         "retrieval_score": None,
         "retrieval_margin": None,
+        "retrieval_complete": False,
+        "incomplete_reason": "empty_query_or_article",
         "retrieved_passages": [],
     }
 
     packet = build_evidence_packet(record, retrieval_result)
 
     assert packet["retrieval"]["retrieval_available"] is False
+    assert packet["retrieval"]["retrieval_complete"] is False
+    assert packet["retrieval"]["incomplete_reason"] == "empty_query_or_article"
     assert packet["retrieval"]["passages"] == []
 
 
@@ -162,6 +172,8 @@ def test_packet_does_not_claim_evidence_is_adequate():
         "query": "readmission treatment A control",
         "retrieval_score": 2.0,
         "retrieval_margin": 0.25,
+        "retrieval_complete": True,
+        "incomplete_reason": None,
         "retrieved_passages": [
             {
                 "rank": 1,

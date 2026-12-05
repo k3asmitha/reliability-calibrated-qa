@@ -69,6 +69,10 @@ def build_evidence_packet(
             "retrieval_available": retrieval_available,
             "retrieval_score": retrieval_result.get("retrieval_score"),
             "retrieval_margin": retrieval_result.get("retrieval_margin"),
+            "retrieval_complete": retrieval_result.get(
+                "retrieval_complete", False
+            ),
+            "incomplete_reason": retrieval_result.get("incomplete_reason"),
             "passages": passages,
         },
     }

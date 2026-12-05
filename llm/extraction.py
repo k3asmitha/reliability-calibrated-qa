@@ -1,4 +1,4 @@
-"""
+﻿"""
 Extraction + confidence via Cohere Command A+  (v3, 2026-11-03).
 
 Changes vs v2 (found while re-reviewing v2 before building on it):
@@ -75,7 +75,7 @@ USER_TEMPLATE = (
     "Preserve the semantic answer form required by the question. "
     "The answer may be a number, decimal, percentage, yes, or no. "
     "Do not add units or explanations unless intrinsically part of "
-    "the answer. Report the FULL PRECISION of your computed value — "
+    "the answer. Report the FULL PRECISION of your computed value â€” "
     "do not round to one or two decimal places. If your calculation "
     "produces repeating or long decimals, include at least 5 "
     "significant decimal digits (e.g. 10.1337% or 0.10134, not "
@@ -91,7 +91,7 @@ USER_TEMPLATE = (
 def _get_text(response):
     blocks = getattr(response.message, "content", []) or []
     texts = [getattr(b, "text", None) for b in blocks if getattr(b, "type", None) == "text"]
-    return "\n".join(t for t in texts if t).strip()
+    return "\n".join(t for t in texts if t)
 
 
 def _balanced_objects(text: str):
@@ -224,78 +224,228 @@ def _failed(parsed, text, reason, diag=None, finish_reason=None):
     return out
 
 
-def process_response(response, required=("evidence", "reasoning", "answer")) -> dict:
+
+def process_response(response, required=None):
+    required = SCHEMA["required"] if required is None else required
     """Pure function: API-shaped response -> result dict. Fully unit-testable offline."""
+
     text = _get_text(response)
     finish_reason = getattr(response, "finish_reason", None)
     fr = str(finish_reason).upper() if finish_reason is not None else ""
+
     prose_before = not text.lstrip().startswith(("{", "```"))
+
     try:
         parsed = _parse_json(text, required)
     except ValueError:
-        # finish_reason is authoritative for "cut off by max_tokens". Older cache lines never stored it, so when it
-        # is absent we only SUSPECT truncation (output stops without a closing brace); the reason stays
-        # json_parse_error. Both reasons are retried by the resume policy.
+        # finish_reason is authoritative for max-token truncation.
         cut = "MAX_TOKENS" in fr or fr == "LENGTH"
-        out = _failed(None, text, "truncated_max_tokens" if cut else "json_parse_error", finish_reason=finish_reason)
+
+        out = _failed(
+            None,
+            text,
+            "truncated_max_tokens" if cut else "json_parse_error",
+            finish_reason=finish_reason,
+        )
+
         out["prose_before_json"] = prose_before
-        out["truncation_suspected"] = bool(cut or (not fr and not text.rstrip().endswith("}")))
+        out["truncation_suspected"] = bool(
+            cut or (not fr and not text.rstrip().endswith("}"))
+        )
         return out
 
     missing = set(required) - parsed.keys()
+
     if missing:
         return _failed(parsed, text, f"missing_fields:{sorted(missing)}")
+
     if not isinstance(parsed["answer"], str):
         parsed["answer"] = str(parsed["answer"])
+
     if not parsed["answer"].strip():
-        # an empty answer string would otherwise be "scored" from the quote/brace tokens around it
         return _failed(parsed, text, "empty_answer")
 
+    # ---------------------------------------------------------
+    # Logprob extraction
+    # ---------------------------------------------------------
+
     items = getattr(response, "logprobs", None) or []
+
     if not items:
         return _failed(parsed, text, "no_logprobs")
-    lp_text = "".join((getattr(i, "text", "") or "") for i in items)
+
+    # Reconstruct the full stream, including any thinking tokens.
+    full_lp_text = "".join(
+        getattr(item, "text", "") or ""
+        for item in items
+    )
+
+    # Locate the exact final response in the logprob stream.
+    response_start = full_lp_text.rfind(text)
+
+    if response_start < 0:
+        return _failed(
+            parsed,
+            text,
+            "text_logprob_mismatch",
+            {
+                "response_start": response_start,
+                "response_length": len(text),
+                "logprob_stream_length": len(full_lp_text),
+            },
+        )
+
+    # Ensure there is no non-whitespace content after the final response.
+    response_end = response_start + len(text)
+
+    if full_lp_text[response_end:].strip():
+        return _failed(
+            parsed,
+            text,
+            "logprob_response_boundary_not_found",
+            {
+                "response_start": response_start,
+                "response_end": response_end,
+                "trailing_text": full_lp_text[response_end:],
+            },
+        )
+
+    # Build cumulative token boundaries.
+    offsets = [0]
+
+    for item in items:
+        token_text = getattr(item, "text", "") or ""
+        offsets.append(offsets[-1] + len(token_text))
+
+    # The response must start exactly between two token items.
+    if response_start not in offsets:
+        return _failed(
+            parsed,
+            text,
+            "logprob_response_boundary_crosses_token",
+            {
+                "response_start": response_start,
+                "logprob_stream_length": len(full_lp_text),
+            },
+        )
+
+    boundary_index = offsets.index(response_start)
+
+    # Remove thinking-prefix items without splitting tokens.
+    final_items = items[boundary_index:]
+
+    lp_text = "".join(
+        getattr(item, "text", "") or ""
+        for item in final_items
+    )
+
+    # ---------------------------------------------------------
+    # Answer-token alignment
+    # ---------------------------------------------------------
 
     span = _answer_span(lp_text)
+
     if span is None:
-        return _failed(parsed, text, "answer_key_not_found_in_logprob_text")
+        return _failed(
+            parsed,
+            text,
+            "answer_key_not_found_in_logprob_text",
+        )
+
     start, end = span
 
-    used, diag = _logprobs_in_span(items, lp_text, start, end)
-    diag["text_matches_logprob_text"] = lp_text.strip() == text.strip()
+    used, diag = _logprobs_in_span(
+        final_items,
+        lp_text,
+        start,
+        end,
+    )
+
+    diag["text_matches_logprob_text"] = (
+        lp_text.strip() == text.strip()
+    )
+
+    diag["thinking_prefix_removed"] = response_start
+    diag["final_response_token_count"] = len(final_items)
+
+    # Confirm that the extracted answer matches parsed JSON.
     try:
-        decoded = json.loads('"' + diag["answer_text"] + '"')
+        decoded = json.loads(
+            '"' + diag["answer_text"] + '"'
+        )
     except json.JSONDecodeError:
         decoded = None
-    diag["answer_matches_parsed"] = decoded == parsed["answer"]
 
+    diag["answer_matches_parsed"] = (
+        decoded == parsed["answer"]
+    )
+
+    # Collect answer-token log probabilities.
     token_logprobs = []
-    for it in used:
-        token_logprobs.extend(getattr(it, "logprobs", None) or [])
+
+    for item in used:
+        token_logprobs.extend(
+            getattr(item, "logprobs", None) or []
+        )
+
     diag["n_logprob_values"] = len(token_logprobs)
+
     if not token_logprobs:
-        return _failed(parsed, text, "no_token_logprobs", diag)
+        return _failed(
+            parsed,
+            text,
+            "no_token_logprobs",
+            diag,
+        )
+
     if not diag["answer_matches_parsed"]:
-        return _failed(parsed, text, "answer_mismatch", diag)  # never score an unverified span
+        return _failed(
+            parsed,
+            text,
+            "answer_mismatch",
+            diag,
+        )
 
-    # FAIL CLOSED. raw_confidence is the calibrator's input feature, so a score computed
-    # from only part of the answer (the dropped token is often the uncertain one, e.g. a
-    # trailing "%") or from a token stream that isn't the returned text would silently
-    # bias calibration. The parsed answer is still returned, so correctness can still be
-    # measured; only the confidence is withheld. The cached response keeps every token
-    # logprob for later inspection.
+    # ---------------------------------------------------------
+    # Strict alignment checks
+    # ---------------------------------------------------------
+
     if not diag["full_coverage"]:
-        return _failed(parsed, text, "partial_coverage", diag)
-    if not diag["text_matches_logprob_text"]:
-        return _failed(parsed, text, "text_logprob_mismatch", diag)
+        return _failed(
+            parsed,
+            text,
+            "partial_coverage",
+            diag,
+        )
 
-    # raw_confidence: PRE-calibration, model-native. exp(mean token logprob) over the
-    # answer tokens = geometric mean of their probabilities. NOT P(correct).
-    raw_confidence = math.exp(sum(token_logprobs) / len(token_logprobs))
-    return {**parsed, "raw_confidence": raw_confidence, "confidence_method": "logprob",
-            "alignment_failed": False, "alignment_reason": None,
-            "alignment_diagnostics": diag, "raw_text": text, "finish_reason": finish_reason,
-            "prose_before_json": prose_before}
+    if not diag["text_matches_logprob_text"]:
+        return _failed(
+            parsed,
+            text,
+            "text_logprob_mismatch",
+            diag,
+        )
+
+    # ---------------------------------------------------------
+    # Model-native confidence
+    # exp(mean answer-token logprob)
+    # ---------------------------------------------------------
+
+    raw_confidence = math.exp(
+        sum(token_logprobs) / len(token_logprobs)
+    )
+
+    return {
+        **parsed,
+        "raw_confidence": raw_confidence,
+        "confidence_method": "logprob",
+        "alignment_failed": False,
+        "alignment_reason": None,
+        "alignment_diagnostics": diag,
+        "raw_text": text,
+        "finish_reason": finish_reason,
+        "prose_before_json": prose_before,
+    }
 
 
 # ---------------------------------------------------------------- paid-response cache
@@ -428,7 +578,7 @@ def _run(system_prompt, user_msg, schema, required, cache_key):
         messages=[{"role": "system", "content": system_prompt}, {"role": "user", "content": user_msg}],
         response_format={"type": "json_object", "schema": schema},
         logprobs=True,
-        thinking={"type": "disabled"},
+        thinking={"type": "enabled"},
         temperature=0.0,
         max_tokens=MAX_OUTPUT_TOKENS,
     )
@@ -452,3 +602,4 @@ def extract(question: str, context: str, dry_run: bool = False, cache_key: str =
                 "raw_confidence": 0.5, "confidence_method": "logprob", "dry_run": True}
     return _run(SYSTEM_PROMPT, USER_TEMPLATE.format(context=context, question=question), SCHEMA,
                 ("evidence", "reasoning", "answer"), cache_key)
+

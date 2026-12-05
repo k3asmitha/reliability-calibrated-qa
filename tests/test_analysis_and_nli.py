@@ -8,7 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from person_a_finqa import pipeline as pl
 from person_a_finqa.add_nli import add_nli
 from person_a_finqa.analyze_run import auroc, point_biserial, load_rows, report
-from test_pipeline import EXAMPLE, good_llm, overlap_scorer
+from tests.test_pipeline import EXAMPLE, good_llm, overlap_scorer
 
 
 def test_auroc_known_values():
