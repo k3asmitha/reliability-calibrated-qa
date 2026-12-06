@@ -162,6 +162,8 @@ def main():
         return
 
     if args.provider == "cohere":
+        if not os.environ.get("COHERE_API_KEY"):          # fail BEFORE any budget is counted or any example is marked
+            sys.exit("COHERE_API_KEY is not set in this terminal. Set it, then re-run (nothing was spent or recorded).")
         from llm.call_budget import remaining
         if not args.spend:
             sys.exit(f"--provider cohere spends up to {len(examples)} calls "

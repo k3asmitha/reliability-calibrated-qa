@@ -1,0 +1,7 @@
+data/runs/cohere_test_n400_seed13_k15
+examples in run      : 400
+kept (complete)      : 0  (0%)
+excluded             : 400
+kept, accuracy       : 0/0
+exclusion reasons (an example can have several):
+   400  error (API/runtime failure; retry the run)
