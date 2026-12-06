@@ -2,38 +2,64 @@
 import re
 
 
-UNIT_PATTERNS = [
-    r"%", r"\bmmhg\b", r"\bmg/dl\b", r"\bmmol/l\b",
-    r"\bumol/l\b", r"\bkg/m2\b", r"\bbmi\b",
-    r"\bbeats/min\b", r"\bbpm\b", r"\bml/min\b",
-    r"\bmg/kg\b", r"\bng/ml\b", r"\bpg/ml\b",
-]
+UNIT_RE = re.compile(
+    r"(?<![a-z])(?:"
+    r"%|percent|mmhg|mg\s*/\s*dl|mmol\s*/\s*l|"
+    r"umol\s*/\s*l|µmol\s*/\s*l|kg\s*/\s*m2|"
+    r"bmi|beats?\s*/\s*min|bpm|ml\s*/\s*min|"
+    r"mg\s*/\s*kg|ng\s*/\s*ml|pg\s*/\s*ml|"
+    r"nmol\s*/\s*ml|mg|g|kg|ml|mmol|umol|"
+    r"nmol|hours?|days?|weeks?|months?|years?"
+    r")(?![a-z])",
+    re.IGNORECASE,
+)
 
-TIME_PATTERNS = [
-    r"\b(?:at|after|before|within|over|for)\s+\d+\s+"
-    r"(?:hours?|days?|weeks?|months?|years?)\b",
-    r"\b(?:baseline|follow[- ]?up|post[- ]?treatment|"
-    r"long[- ]?term|short[- ]?term)\b",
-]
+TIME_RE = re.compile(
+    r"\b(?:"
+    r"(?:at|after|before|within|over|for)\s+"
+    r"\d+(?:\.\d+)?\s*(?:hours?|days?|weeks?|months?|years?)|"
+    r"(?:week|month|day|year|hour)\s+\d+|"
+    r"baseline|follow[- ]?up|post[- ]?treatment|"
+    r"pre[- ]?treatment|long[- ]?term|short[- ]?term"
+    r")\b",
+    re.IGNORECASE,
+)
 
-# Negation or lack-of-significance phrases that invalidate a
-# positive directional classification when they modify its claim.
-DIRECTION_NEGATION_PATTERNS = [
-    r"\bnot\b",
-    r"\bno\b",
-    r"\bnever\b",
-    r"\bneither\b",
-    r"\bwithout\b",
-    r"\bnon[- ]?significant\b",
-    r"\bnonsignificant\b",
-    r"\bfailed to\b",
-    r"\bdid not\b",
-    r"\bwas not\b",
-    r"\bwere not\b",
-    r"\bdoes not\b",
-    r"\bdo not\b",
-    r"\bnot statistically\b",
-    r"\bnot significantly\b",
+NEGATION_RE = re.compile(
+    r"\b(?:not|no|never|neither|without|failed to|"
+    r"did not|does not|do not|was not|were not|"
+    r"non[- ]?significant|nonsignificant)\b",
+    re.IGNORECASE,
+)
+
+DIRECTION_PATTERNS = {
+    "significantly increased": [
+        r"\bsignificantly\s+(?:higher|greater|increased|improved|"
+        r"elevated|larger|more)\b",
+        r"\b(?:higher|greater|increased|improved|elevated|larger|more)"
+        r"\b.{0,100}\b(?:statistically significant|significant)\b",
+        r"\b(?:significant|statistically significant)\b"
+        r".{0,100}\b(?:increase|improvement|elevation|higher|greater)\b",
+    ],
+    "significantly decreased": [
+        r"\bsignificantly\s+(?:lower|less|decreased|reduced|declined)\b",
+        r"\b(?:lower|less|decreased|reduced|declined)"
+        r"\b.{0,100}\b(?:statistically significant|significant)\b",
+        r"\b(?:significant|statistically significant)\b"
+        r".{0,100}\b(?:decrease|reduction|decline|lower)\b",
+    ],
+}
+
+NO_DIFFERENCE_PATTERNS = [
+    r"\bno\s+(?:statistically\s+)?significant\s+difference\b",
+    r"\bnot\s+statistically\s+significant\b",
+    r"\bdid\s+not\s+differ\s+significantly\b",
+    r"\bno\s+significant\s+change\b",
+    r"\bno\s+significant\s+effect\b",
+    r"\bno\s+significant\s+between[- ]group\s+difference\b",
+    r"\bthere\s+was\s+no\s+significant\s+difference\b",
+    r"\bdid\s+not\s+reach\s+(?:statistical|clinical)\s+significance\b",
+    r"\bfailed\s+to\s+reach\s+(?:statistical|clinical)\s+significance\b",
 ]
 
 
@@ -43,132 +69,209 @@ def _normalize(text):
 
 def extract_cited_passage_ids(evidence_text):
     return list(dict.fromkeys(
-        re.findall(r"\bP(\d+)\b", str(evidence_text), flags=re.IGNORECASE)
+        re.findall(r"\bP(\d+)\b", str(evidence_text), re.IGNORECASE)
+    ))
+
+
+def _entity_variants(value):
+    """Return conservative full-phrase, acronym and explicit aliases."""
+    normalized = _normalize(value)
+    if not normalized:
+        return set()
+
+    tokens = normalized.split()
+    variants = {normalized}
+
+    if len(tokens) >= 2:
+        variants.add("".join(token[0] for token in tokens))
+
+    aliases = {
+        "sheehan disability scale": {"sds", "sds total score"},
+        "total oxidant status": {"tos"},
+        "total antioxidant status": {"tas"},
+        "oxidative stress index": {"osi"},
+        "laparoscopic appendectomy": {"la"},
+        "open appendectomy": {"oa"},
+        "butenafine": {"btf"},
+        "bifonazole": {"bfz"},
+        "placebo": {"control", "control group"},
+        "control": {"control group"},
+        "single injection palonosetron": {
+            "single-injection group", "single injection group"
+        },
+        "continuous palonosetron infusion": {
+            "continuous infusion group"
+        },
+        "aerobic exercise training sessions": {
+            "aerobic exercise training", "training group"
+        },
+        "spermatozoa viability": {
+            "sperm viability", "viability of spermatozoa"
+        },
+    }
+
+    variants.update(aliases.get(normalized, set()))
+    return {_normalize(item) for item in variants}
+
+
+def _contains_phrase(text, phrase):
+    return bool(re.search(
+        r"(?<![a-z0-9])" + re.escape(phrase) + r"(?![a-z0-9])",
+        text,
     ))
 
 
 def verify_entity_match(ico, cited_passages):
     combined = _normalize(" ".join(cited_passages))
-
     required = [
         ico.get("outcome", ""),
         ico.get("intervention", ""),
         ico.get("comparator", ""),
     ]
 
-    if not combined or not all(str(value).strip() for value in required):
+    if not combined or not all(str(x).strip() for x in required):
         return None
 
-    return all(_normalize(value) in combined for value in required)
+    for value in required:
+        variants = _entity_variants(value)
+        if not any(_contains_phrase(combined, v) for v in variants):
+            return False
+
+    return True
 
 
-def _verify_explicit_requirements(source, evidence, patterns):
-    required_patterns = [
-        pattern
-        for pattern in patterns
-        if re.search(pattern, source, flags=re.IGNORECASE)
-    ]
+def _unit_tokens(text):
+    return {
+        re.sub(r"\s+", "", match.group(0).lower())
+        for match in UNIT_RE.finditer(str(text))
+    }
 
-    if not required_patterns:
+
+def verify_unit_match(ico, cited_passages, question=""):
+    source = " ".join(
+        [str(question)] + [str(v) for v in ico.values()]
+    )
+    evidence = " ".join(cited_passages)
+
+    required = _unit_tokens(source)
+    if not required:
         return 1
 
-    return int(all(
-        re.search(pattern, evidence, flags=re.IGNORECASE)
-        for pattern in required_patterns
-    ))
+    available = _unit_tokens(evidence)
+    return int(required.issubset(available))
 
 
-def verify_unit_match(ico, cited_passages):
-    source = " ".join(str(v) for v in ico.values())
+def _normalize_time(match):
+    value = re.sub(r"\s+", " ", match.lower()).strip()
+    value = re.sub(
+        r"\b(?:at|after|before|within|over|for)\s+", "", value
+    )
+    value = re.sub(
+        r"(\d+(?:\.\d+)?)\s*(hours?|days?|weeks?|months?|years?)",
+        r"\1 \2",
+        value,
+    )
+    value = re.sub(r"\bweek\s+(\d+)\b", r"\1 weeks", value)
+    value = re.sub(r"\bmonth\s+(\d+)\b", r"\1 months", value)
+    value = re.sub(r"\bday\s+(\d+)\b", r"\1 days", value)
+    value = re.sub(r"\byear\s+(\d+)\b", r"\1 years", value)
+    value = re.sub(r"\bhour\s+(\d+)\b", r"\1 hours", value)
+    value = re.sub(r"\b(1)\s+hours\b", r"\1 hour", value)
+    value = re.sub(r"\b(1)\s+days\b", r"\1 day", value)
+    value = re.sub(r"\b(1)\s+weeks\b", r"\1 week", value)
+    value = re.sub(r"\b(1)\s+months\b", r"\1 month", value)
+    value = re.sub(r"\b(1)\s+years\b", r"\1 year", value)
+    return value
+
+
+def _time_tokens(text):
+    return {
+        _normalize_time(match.group(0))
+        for match in TIME_RE.finditer(str(text))
+    }
+
+
+def verify_temporal_match(ico, cited_passages, question=""):
+    source = " ".join(
+        [str(question)] + [str(v) for v in ico.values()]
+    )
     evidence = " ".join(cited_passages)
 
-    return _verify_explicit_requirements(
-        source, evidence, UNIT_PATTERNS
-    )
+    required = _time_tokens(source)
+    if not required:
+        return 1
+
+    available = _time_tokens(evidence)
+    return int(required.issubset(available))
 
 
-def verify_temporal_match(ico, cited_passages):
-    source = " ".join(str(v) for v in ico.values())
-    evidence = " ".join(cited_passages)
-
-    return _verify_explicit_requirements(
-        source, evidence, TIME_PATTERNS
-    )
-
-
-def _has_direction_negation(text, start, end):
-    """Check whether a nearby negation invalidates a directional claim."""
-    window_start = max(0, start - 45)
-    window_end = min(len(text), end + 45)
-    context = text[window_start:window_end]
-
-    return any(
-        re.search(pattern, context, flags=re.IGNORECASE)
-        for pattern in DIRECTION_NEGATION_PATTERNS
-    )
+def _sentences(text):
+    return [
+        part.strip()
+        for part in re.split(r"(?<=[.!?])\s+|\n+", str(text))
+        if part.strip()
+    ]
 
 
-def _has_supported_direction(patterns, text):
-    """Find a directional significance claim not locally negated."""
-    for pattern in patterns:
-        for match in re.finditer(pattern, text, flags=re.IGNORECASE):
-            if not _has_direction_negation(
-                text, match.start(), match.end()
-            ):
-                return True
+def _claim_is_negated(sentence, match):
+    # Examine only the clause leading into the claim.
+    prefix = sentence[max(0, match.start() - 65):match.start()]
+    suffix = sentence[match.end():min(len(sentence), match.end() + 20)]
+
+    if re.search(
+        r"\b(?:but|however|although|whereas)\b",
+        prefix,
+        re.IGNORECASE,
+    ):
+        prefix = re.split(
+            r"\b(?:but|however|although|whereas)\b",
+            prefix,
+            flags=re.IGNORECASE,
+        )[-1]
+
+    if re.search(
+        r"\b(?:not|no|never|without|failed to|did not|"
+        r"does not|was not|were not)\b",
+        prefix,
+        re.IGNORECASE,
+    ):
+        return True
+
+    if re.search(
+        r"\b(?:not observed|not found|not demonstrated|"
+        r"not detected)\b",
+        suffix,
+        re.IGNORECASE,
+    ):
+        return True
 
     return False
 
 
-def verify_decision_match(answer, cited_passages):
-    """Check whether cited text contains a compatible significance claim.
+def _has_claim(patterns, text):
+    for sentence in _sentences(text):
+        for pattern in patterns:
+            for match in re.finditer(pattern, sentence, re.IGNORECASE):
+                if not _claim_is_negated(sentence, match):
+                    return True
+    return False
 
-    This is a conservative lexical consistency check, not a clinical
-    semantic entailment model.
-    """
+
+def verify_decision_match(answer, cited_passages):
+    """Conservative lexical check; not semantic clinical entailment."""
     if not answer or not cited_passages:
         return None
 
-    text = " ".join(cited_passages).lower()
-
-    patterns = {
-        "significantly increased": [
-            r"\bsignificantly\s+(?:higher|greater|increased|improved)\b",
-            r"\b(?:higher|greater|increased|improved)"
-            r"\b.{0,60}\b(?:statistically significant|significant)\b",
-        ],
-        "significantly decreased": [
-            r"\bsignificantly\s+(?:lower|less|decreased|reduced)\b",
-            r"\b(?:lower|less|decreased|reduced)"
-            r"\b.{0,60}\b(?:statistically significant|significant)\b",
-        ],
-        "no significant difference": [
-            r"\bno significant difference\b",
-            r"\bno statistically significant difference\b",
-            r"\bnot statistically significant\b",
-            r"\bdid not differ significantly\b",
-            r"\bthere was no significant difference\b",
-        ],
-    }
-
-    if answer not in patterns:
-        return None
+    answer = _normalize(answer)
+    text = " ".join(cited_passages)
 
     if answer == "no significant difference":
-        # A negated no-difference statement must not count as support.
-        if re.search(
-            r"\b(?:not|never)\s+(?:a\s+)?"
-            r"no significant difference\b",
-            text,
-        ):
-            return False
+        return _has_claim(NO_DIFFERENCE_PATTERNS, text)
 
-        return bool(any(
-            re.search(pattern, text)
-            for pattern in patterns[answer]
-        ))
+    if answer in DIRECTION_PATTERNS:
+        return _has_claim(DIRECTION_PATTERNS[answer], text)
 
-    return _has_supported_direction(patterns[answer], text)
+    return None
 
 
 def verify_ei_prediction(packet, prediction):
@@ -187,19 +290,17 @@ def verify_ei_prediction(packet, prediction):
         if f"P{number}" in passages_by_id
     ]
 
+    ico = packet.get("ico", {})
+    question = packet.get("question", "")
+
     verification = {
-        "entity_match": verify_entity_match(
-            packet.get("ico", {}), cited_passages
-        ),
-        "unit_match": verify_unit_match(
-            packet.get("ico", {}), cited_passages
-        ),
-        "temporal_match": verify_temporal_match(
-            packet.get("ico", {}), cited_passages
-        ),
+        "entity_match": verify_entity_match(ico, cited_passages),
+        "unit_match": verify_unit_match(ico, cited_passages, question),
+        "temporal_match": verify_temporal_match(ico, cited_passages, question),
         "decision_match": verify_decision_match(
             prediction.get("answer"), cited_passages
         ),
+        "nli_entailment": None,
     }
 
     diagnostics = {

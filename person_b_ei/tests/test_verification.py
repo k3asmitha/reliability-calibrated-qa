@@ -133,3 +133,175 @@ def test_missing_cited_passages_returns_none():
         [],
     ) is None
 
+
+
+def test_entity_match_accepts_sds_acronym():
+    from person_b_ei.src.verification import verify_entity_match
+
+    assert verify_entity_match(
+        {
+            "outcome": "Sheehan Disability Scale",
+            "intervention": "Vortioxetine",
+            "comparator": "Control",
+        },
+        ["SDS total score improved in the vortioxetine group versus control group."],
+    ) is True
+
+
+def test_entity_match_accepts_tos_la_oa_acronyms():
+    from person_b_ei.src.verification import verify_entity_match
+
+    assert verify_entity_match(
+        {
+            "outcome": "Total oxidant status",
+            "intervention": "Laparoscopic appendectomy",
+            "comparator": "Open appendectomy",
+        },
+        ["TOS was measured in LA and OA groups."],
+    ) is True
+
+
+def test_entity_match_rejects_unrelated_entities():
+    from person_b_ei.src.verification import verify_entity_match
+
+    assert verify_entity_match(
+        {
+            "outcome": "Blood pressure",
+            "intervention": "Drug A",
+            "comparator": "Placebo",
+        },
+        ["Drug B reduced cholesterol compared with usual care."],
+    ) is False
+
+
+def test_unit_match_requires_exact_unit():
+    from person_b_ei.src.verification import verify_unit_match
+
+    assert verify_unit_match(
+        {"outcome": "Blood glucose 5 mg/dl"},
+        ["Blood glucose was measured in mmol/l."],
+    ) == 0
+
+
+def test_unit_match_accepts_matching_unit():
+    from person_b_ei.src.verification import verify_unit_match
+
+    assert verify_unit_match(
+        {"outcome": "Blood glucose 5 mg/dl"},
+        ["Blood glucose was measured in mg/dl."],
+    ) == 1
+
+
+def test_temporal_match_accepts_equivalent_week_format():
+    from person_b_ei.src.verification import verify_temporal_match
+
+    assert verify_temporal_match(
+        {"outcome": "Pain after 4 weeks"},
+        ["Pain was assessed at week 4."],
+    ) == 1
+
+
+def test_temporal_match_rejects_wrong_week():
+    from person_b_ei.src.verification import verify_temporal_match
+
+    assert verify_temporal_match(
+        {"outcome": "Pain after 4 weeks"},
+        ["Pain was assessed at week 8."],
+    ) == 0
+
+
+def test_temporal_match_reads_question():
+    from person_b_ei.src.verification import verify_temporal_match
+
+    assert verify_temporal_match(
+        {"outcome": "Pain"},
+        ["Pain was measured after 4 weeks."],
+        question="What happened after 4 weeks?",
+    ) == 1
+
+
+def test_alternative_significance_wording_increased():
+    from person_b_ei.src.verification import verify_decision_match
+
+    assert verify_decision_match(
+        "significantly increased",
+        ["The treatment group demonstrated greater improvement, "
+         "which was statistically significant."],
+    ) is True
+
+
+def test_alternative_significance_wording_decreased():
+    from person_b_ei.src.verification import verify_decision_match
+
+    assert verify_decision_match(
+        "significantly decreased",
+        ["The intervention produced a significant reduction "
+         "compared with control."],
+    ) is True
+
+
+def test_no_difference_alternative_wording():
+    from person_b_ei.src.verification import verify_decision_match
+
+    assert verify_decision_match(
+        "no significant difference",
+        ["The difference between groups did not reach statistical significance."],
+    ) is True
+
+
+def test_negation_in_previous_sentence_does_not_cancel_claim():
+    from person_b_ei.src.verification import verify_decision_match
+
+    assert verify_decision_match(
+        "significantly increased",
+        ["The first outcome was not significant. "
+         "The second outcome was significantly higher."],
+    ) is True
+
+
+def test_negation_in_same_claim_blocks_positive_direction():
+    from person_b_ei.src.verification import verify_decision_match
+
+    assert verify_decision_match(
+        "significantly increased",
+        ["The intervention was not significantly higher than control."],
+    ) is False
+
+
+def test_no_difference_does_not_match_negated_claim():
+    from person_b_ei.src.verification import verify_decision_match
+
+    assert verify_decision_match(
+        "no significant difference",
+        ["There was a significant difference between the groups."],
+    ) is False
+
+
+def test_nli_placeholder_is_metadata_not_feature():
+    from person_b_ei.src.verification import verify_ei_prediction
+    from person_b_ei.pipeline import FEATURE_ORDER
+
+    packet = {
+        "question": "Blood pressure",
+        "ico": {
+            "outcome": "Blood pressure",
+            "intervention": "Drug A",
+            "comparator": "Placebo",
+        },
+        "retrieval": {
+            "passages": [{
+                "passage_id": "P1",
+                "text": "Drug A significantly reduced blood pressure versus placebo.",
+            }]
+        },
+    }
+    prediction = {
+        "answer": "significantly decreased",
+        "evidence": "See P1.",
+    }
+
+    verification, _ = verify_ei_prediction(packet, prediction)
+
+    assert verification["nli_entailment"] is None
+    assert "nli_entailment" not in FEATURE_ORDER
+    assert len(FEATURE_ORDER) == 7
