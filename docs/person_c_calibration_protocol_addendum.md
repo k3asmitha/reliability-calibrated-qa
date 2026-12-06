@@ -17,16 +17,10 @@ The final feature set excludes NLI under the locked project policy. The approved
 
 ## Threshold and incomplete records
 
-The selected threshold maximizes the number of accepted dev examples subject to observed selective risk ≤20%. For the approved seven-feature model, the expected operating point is threshold `0.6247142309429168`, 36 accepted of 400 (9% coverage), and 7/36 observed selective risk (19.44%). This is a dev observation, not a guarantee of test performance.
+The selected threshold maximizes the number of accepted dev examples subject to observed selective risk ≤20%. For the approved seven-feature model, the recorded operating point is threshold `0.6247142309429168`, 36 accepted of 400 (9% coverage), and 7/36 observed selective risk (19.44%). This is a dev observation, not a guarantee of performance on another dataset or split.
 
 The 45 incomplete dev records count as abstentions in the full denominator of 400. The 52 incomplete train records are excluded from fitting but retained in train completeness reporting. Missing values are not converted to zero.
 
-## Freeze
+## Freeze status and reproducibility
 
-Run:
-
-```powershell
-python experiments\calibration\freeze_finqa_calibrator.py
-```
-
-The script validates row counts, feature values, unique IDs, train/dev disjointness, and the approved dev operating point. It fits on train, selects the threshold on dev, freezes the calibrator, and writes the serialized model plus a metadata JSON with hashes and estimator parameters. It does not read test data or call external APIs.
+The freeze procedure has already been run and its outputs are present and verified. Do **not** rerun `experiments\calibration\freeze_finqa_calibrator.py`, refit the model, or reselect the threshold. The checked joblib hash and metadata threshold are recorded in `person_c_calibration_protocol.md` and `person_c_calibration_decision.md`. The freeze procedure does not read test data or call external APIs. Current project scope prohibits test-split access.

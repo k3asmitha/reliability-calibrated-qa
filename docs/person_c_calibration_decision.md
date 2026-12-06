@@ -1,15 +1,15 @@
 # Person C — Approved FinQA Calibration Decision and Freeze Record
 
-## Approval
+## Approval and current scope
 
-Person A approved the following decisions before any FinQA test evaluation:
+Person A approved the following calibration decisions. The current project scope ends at development-stage evaluation; both FinQA and EI test splits remain untouched. This scope supersedes test-evaluation activities in the original Locked v2 schedule:
 
 - Final calibrator: seven-feature logistic regression, excluding `nli_entailment`.
 - Baseline: calibrated raw-confidence-only logistic regression.
 - Diagnostic: eight-feature model including `nli_entailment`.
 - Primary selective-risk constraint: observed dev selective risk at most 20%.
 - Stricter reference: 10% selective risk, reported even when no non-empty accepted set satisfies it.
-- Freeze is authorized after train fitting and dev threshold selection. Person A will wait for the frozen configuration before running FinQA test.
+- Freeze is authorized after train fitting and dev threshold selection. The frozen configuration is used only for development-stage work under the current scope; no test evaluation is authorized.
 
 ## Final feature order
 
@@ -54,7 +54,7 @@ The seven-feature model improves Brier, NLL, and deployment AURC over the calibr
 - Abstentions: 364 of 400 (includes all 45 incomplete dev rows).
 - 10% reference: no non-empty accepted set satisfies the constraint; report zero coverage and no threshold.
 
-These are observed development-set results, not a guarantee of test-set performance.
+These are observed development-set results, not a guarantee of performance on another dataset or split.
 
 ## Fit and freeze procedure
 
@@ -64,13 +64,13 @@ These are observed development-set results, not a guarantee of test-set performa
 - Maximize the number accepted subject to empirical dev selective risk ≤20%.
 - Preserve all 400 dev examples in the coverage denominator; incomplete rows are abstentions.
 - Serialize the frozen estimator and write a metadata JSON containing feature order, coefficients, scaler parameters, threshold, operating point, input hashes, and software versions.
-- Do not read FinQA test data during fitting or threshold selection. Person A runs the test evaluation once after receiving the frozen artifact.
+- Keep the FinQA test split untouched. No test evaluation is part of the current development-only scope.
 
 ## Freeze status
 
-This document records the approved decision and expected operating point. The actual serialized freeze is complete only after `experiments/calibration/freeze_finqa_calibrator.py` successfully creates both:
+The serialized freeze is complete and verified. Both artifacts exist:
 
 - `data/runs/frozen_finqa_calibrator.joblib`
 - `data/runs/frozen_finqa_calibration.json`
 
-The metadata JSON is the authoritative record of the actual fitted coefficients, scaler statistics, input hashes, selected threshold, and software versions. Do not describe the estimator as frozen until those artifacts exist and have been checked.
+The metadata status is `FROZEN`; its model SHA256 matches the joblib artifact (`c6102546f915a033e0841e11913e0926d459691c5e14d55196e62681accfee33`), and its recorded threshold is `0.6247142309429168`. The metadata JSON is authoritative for coefficients, scaler statistics, input hashes, threshold, and software versions. Do not rerun the freeze procedure or modify the artifact or threshold.
