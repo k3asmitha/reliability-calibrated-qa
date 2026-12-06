@@ -3,13 +3,11 @@
 
 ### 1. Handoff status
 
-**Status: Ready for integration; final EI evaluation pending.**
+**Status: Person C integration implemented; 400-example development run not yet authorized.**
 
-Person B has implemented a functioning Evidence Inference pipeline, including dataset loading, BM25 retrieval, evidence packet construction, LLM-based classification, confidence extraction, domain-specific verification, and schema-compatible output records.
+Person B has implemented the Evidence Inference pipeline, including dataset loading, BM25 retrieval, evidence packet construction, LLM-based classification, confidence extraction, domain-specific verification, and complete-record/sidecar output.
 
-The component has been tested locally and has successfully completed real Cohere model calls.
-
-The implementation is ready for Person C to begin integration. However, the EI verification heuristics and 10-example live pilot still need additional review before larger-scale evaluation.
+The updated pilot report describes a completed 10-prompt pilot and a verification update (commit `d60f5c9`). However, the JSONL files included in this archive do not match the report totals. See `person_c_ei_400_run_gate.md`; the pilot artifact reconciliation and Cohere budget confirmation remain required before the 400-example run can start.
 
 ### 2. Implemented components
 
@@ -103,32 +101,15 @@ Important:
 
 Person C should preserve this feature order when integrating the EI records.
 
-### 6. Real Cohere pilot
+### 6. Real Cohere pilot — report versus included artifacts
 
-A real-model pilot of 10 examples was started using Cohere Command A+.
+The current `docs/evidence_inference_pilot_evaluation.md` reports a completed pilot with 10 unique prompts, 13 sidecar attempts (including retries), 9 complete predictions, and 1 incomplete prediction. It reports 7/9 accuracy on complete predictions and documents two classification errors.
 
-The first reviewed examples demonstrate that:
+**The included JSONL snapshot does not reproduce those totals:** `data/runs/person_b_ei_live_pilot/train_10.sidecar.jsonl` contains 7 rows, while `train_10.records.jsonl` and `train_10.nli_enriched.records.jsonl` each contain 6 records. The seven sidecar prompt IDs are `1009`, `10092`, `10135`, `10141`, `10160`, `10166`, and `10170`. The records contain the six IDs other than `1009`.
 
-- Cohere API calls work.
-- JSON extraction works.
-- Logprob alignment works.
-- Valid EI labels are being generated.
-- Evidence citations are being returned.
-- Raw confidence is being extracted.
+Therefore, treat the report's 10-prompt/13-attempt/9-complete figures as reported results, not independently reproducible from the files in this archive. Person B must supply the matching final artifacts or confirm that the included files are an obsolete partial snapshot. Do not silently treat these files as the complete pilot.
 
-Examples reviewed so far:
-
-| Prompt ID | Prediction | Pipeline status | Gold comparison |
-|---|---|---|---|
-| 1009 | Insufficient evidence | Incomplete | Not included as a complete record |
-| 10092 | Significantly decreased | Complete | Incorrect |
-| 10135 | No significant difference | Complete | Correct |
-
-The first example was correctly retained as incomplete because `insufficient evidence` is not one of the three permitted classification labels.
-
-Raw confidence values are currently very high, approximately 0.999999 in these examples. These are uncalibrated model confidence values and must not be interpreted as calibrated probabilities.
-
-The remaining pilot examples still need review.
+The report records raw confidence values near 0.999999, including on incorrect predictions. These are uncalibrated estimates and must not be interpreted as empirical correctness probabilities.
 
 ### 7. Automated testing
 
@@ -145,7 +126,9 @@ python -m pytest -q person_b_ei/tests/
 
 python -m pytest -q tests/
 
-197 passed
+197 passed (historical result recorded at the time of this handoff)
+
+Latest local verification of the updated Person C handoff archive: `python -m pytest tests -q` → 205 passed in 23.74s (6 December 2026). This is a separate, later run; do not overwrite the historical result above.
 ```
 
 The root test suite and Person B tests are passing.
@@ -180,17 +163,14 @@ NLI integration and feature selection remain under Person C's responsibility. Th
 
 ### 9. Work remaining for Person B
 
-The following work will continue:
+Before the 400-example run:
 
-1. Finish reviewing all 10 real EI pilot examples.
-2. Refine entity verification.
-3. Refine decision verification.
-4. Add targeted tests for observed false mismatches.
-5. Rerun the pilot using cached responses where available.
-6. Document the final pilot accuracy and incomplete-example rate.
-7. Prepare a clean EI records/sidecars handoff.
+1. Reconcile the pilot report with the included records and sidecars by supplying the matching final pilot artifacts or confirming that the archive contains an obsolete partial snapshot.
+2. Confirm that the current verification implementation and its known entity/decision limitations are accepted for this development run; retain those limitations in the analysis.
+3. Confirm available Cohere budget and the exact run configuration.
+4. Then obtain Person C's explicit go-ahead for a 400-example **EI training-split-only** run.
 
-No 400-example live run should be started until the pilot and verification checks have been reviewed.
+Until these conditions are met, do not start the 400-example live run.
 
 ### 10. What Person C can do now
 
@@ -206,7 +186,7 @@ Person C can begin:
 6. Preparing the frozen calibrator and threshold selection workflow.
 7. Preparing the later zero-shot EI transfer evaluation.
 
-The EI test set must remain untouched until the project reaches the planned final test evaluation stage.
+The EI test split must remain untouched. The current project scope ends at development-stage evaluation; no test evaluation is authorized in this handoff.
 
 ### 11. Important project constraints
 
@@ -215,7 +195,7 @@ The EI test set must remain untouched until the project reaches the planned fina
 - Cohere trial budget is limited; reuse cached responses where possible.
 - Do not use test data for development or calibration.
 - Train data is used for calibrator fitting and development data for threshold selection according to the locked project plan.
-- Calibration and threshold selection must be frozen before the final test evaluation.
+- The FinQA calibrator and threshold are already frozen; do not refit or change them. Test-split access is out of scope.
 - EI results are a zero-shot transfer evaluation using the frozen FinQA calibrator, not a separately fitted EI calibrator.
 
 ### 12. Overall conclusion

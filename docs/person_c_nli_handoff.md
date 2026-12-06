@@ -106,6 +106,6 @@ The callable was smoke-tested successfully.
 
 Use DistilBERT MNLI as the CPU-friendly NLI component for the current prototype.
 
-Evaluate its contribution using the complete pipeline and held-out FinQA data before making claims about reliability improvement.
+Evaluate its contribution only on approved development data before making claims about reliability improvement. Do not access the FinQA or EI test split under the current project scope.
 
-**Status:** Implemented and benchmarked; integration/evaluation on the final pipeline remains pending.
+**Status:** NLI callable implemented and benchmarked; EI NLI enrichment integration is implemented. End-to-end EI enrichment and transfer evaluation await Person B's reconciled 400-example training-run artifacts.

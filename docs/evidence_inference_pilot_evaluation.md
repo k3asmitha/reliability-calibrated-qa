@@ -93,9 +93,16 @@ The relevant test suites passed:
 
 - Person B verification tests: 28 passed
 - Person B tests: 52 passed
-- Shared tests: 197 passed
+- Shared tests: 197 passed (historical run at the time of this report)
+- Later local verification of the updated Person C handoff archive: 205 passed in 23.74s on 6 December 2026
 
 No test split evaluation has been performed.
+
+## 6A. Artifact reconciliation warning
+
+The report totals above are not reproducible from the JSONL snapshot currently included in this archive. The included `data/runs/person_b_ei_live_pilot/train_10.sidecar.jsonl` contains 7 rows, and `train_10.records.jsonl` plus `train_10.nli_enriched.records.jsonl` each contain 6 records. The records contain prompt IDs `10092`, `10135`, `10141`, `10160`, `10166`, and `10170`; the sidecar additionally contains `1009`.
+
+Until Person B supplies the matching 13-attempt/9-complete final artifacts or confirms that these files are an obsolete partial snapshot, the reported 10-prompt pilot is not independently reproducible from this archive. Do not use the report alone as the approval basis for the 400-example run.
 
 ## 7. Recommendations and outstanding work
 
