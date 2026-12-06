@@ -412,6 +412,46 @@ def build_user_message_v2(evidence_blocks, question: str) -> str:
     return USER_TEMPLATE_V2.format(evidence=blocks, question=question)
 
 
+# ---------------------------------------------------------------- rate limits
+# Cohere TRIAL keys are limited per minute. A failed (429) call returns instantly, so without a throttle one rejection
+# turns into hundreds of instant failures (observed 2026-12: 398 of 398 test examples). So: (1) never call faster than
+# MIN_CALL_INTERVAL_S, (2) on 429 wait and retry the SAME example instead of recording an error row.
+MIN_CALL_INTERVAL_S = 4.0                    # <= 15 calls/minute
+RATE_LIMIT_BACKOFF_S = (20, 45, 90, 150, 240)
+SERVER_ERROR_BACKOFF_S = (5, 15, 30)
+_last_call = [0.0]
+
+
+def _is_rate_limit(exc):
+    return "TooManyRequests" in type(exc).__name__ or getattr(exc, "status_code", None) == 429
+
+
+def _is_server_error(exc):
+    name = type(exc).__name__
+    code = getattr(exc, "status_code", None)
+    return "InternalServerError" in name or "ServiceUnavailable" in name or "GatewayTimeout" in name \
+        or (isinstance(code, int) and 500 <= code < 600)
+
+
+def _chat_with_backoff(client, **kwargs):
+    waits = {"rate": list(RATE_LIMIT_BACKOFF_S), "server": list(SERVER_ERROR_BACKOFF_S)}
+    while True:
+        gap = MIN_CALL_INTERVAL_S - (time.time() - _last_call[0])
+        if gap > 0:
+            time.sleep(gap)
+        _last_call[0] = time.time()
+        try:
+            return client.chat(**kwargs)
+        except Exception as exc:  # noqa: BLE001
+            kind = "rate" if _is_rate_limit(exc) else "server" if _is_server_error(exc) else None
+            if kind is None or not waits[kind]:
+                raise
+            wait = waits[kind].pop(0)
+            print(f"[{'rate-limit' if kind == 'rate' else 'server-error'}] {type(exc).__name__}; "
+                  f"waiting {wait}s then retrying the same example")
+            time.sleep(wait)
+
+
 def _run(system_prompt, user_msg, schema, required, cache_key):
     key = _cache_key(cache_key, user_msg, system_prompt) if cache_key else None
     if key:
@@ -422,8 +462,10 @@ def _run(system_prompt, user_msg, schema, required, cache_key):
                 return {**cached, "from_cache": True}
             # a truncated / unparseable response must not be replayed forever: re-call (the new line supersedes it)
             print(f"[cache] unusable cached response ({cached.get('alignment_reason')}); calling the API again")
+    client = _get_client()                                   # key check BEFORE any budget is counted
     check_and_increment(1, label=f"extract: {user_msg[-80:]!r}")
-    response = _get_client().chat(
+    response = _chat_with_backoff(
+        client,
         model=MODEL,
         messages=[{"role": "system", "content": system_prompt}, {"role": "user", "content": user_msg}],
         response_format={"type": "json_object", "schema": schema},

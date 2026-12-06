@@ -267,3 +267,66 @@ def test_table_op_on_missing_row_is_labelled_not_nested():               # ADBE
     ok, diag = v2.decision_consistency("add(table_min(no such row, none), table_max(no such row, none))", "20",
                                        [{"value": 1}], [["", "2011"], ["real row", "5"]])
     assert not ok and diag["failure"] == "table_row_not_found_or_invalid_step"
+
+
+def test_missing_key_error_does_not_use_up_attempts():
+    r = {"status": "error", "error": "RuntimeError: Set COHERE_API_KEY.", "attempts": 4}
+    assert pl.effective_attempts(r) == 0 and pl.needs_retry(r)
+
+
+def test_real_api_errors_still_capped():
+    r = {"status": "error", "error": "InternalServerError", "attempts": pl.MAX_ATTEMPTS}
+    assert not pl.needs_retry(r)
+
+
+# ------------------------------------------------------------------ rate limits (real: 398/398 test calls got 429)
+class _RateLimited(Exception):
+    pass
+
+
+_RateLimited.__name__ = "TooManyRequestsError"
+
+
+def test_rate_limited_call_waits_and_retries_same_example(monkeypatch):
+    sleeps, calls = [], []
+    monkeypatch.setattr(ex.time, "sleep", lambda s: sleeps.append(s))
+
+    class C:
+        def chat(self, **kw):
+            calls.append(1)
+            if len(calls) < 3:
+                raise _RateLimited("429")
+            return "OK"
+    assert ex._chat_with_backoff(C()) == "OK"
+    assert len(calls) == 3 and ex.RATE_LIMIT_BACKOFF_S[0] in sleeps and ex.RATE_LIMIT_BACKOFF_S[1] in sleeps
+
+
+def test_non_transient_error_is_not_retried(monkeypatch):
+    monkeypatch.setattr(ex.time, "sleep", lambda s: None)
+
+    class C:
+        def chat(self, **kw):
+            raise ValueError("bad request")
+    with pytest.raises(ValueError):
+        ex._chat_with_backoff(C())
+
+
+def test_rate_limit_errors_do_not_use_up_attempts():
+    r = {"status": "error", "error": "TooManyRequestsError: headers: {...}", "attempts": 3}
+    assert pl.effective_attempts(r) == 0 and pl.needs_retry(r)
+
+
+def test_batch_stops_after_consecutive_errors(tmp_path):
+    exs = [{"id": f"e{i}"} for i in range(30)]
+    n = []
+
+    def boom(e, llm_fn, **kw):
+        n.append(1)
+        raise RuntimeError("TooManyRequestsError")
+    orig = pl.run_example
+    pl.run_example = boom
+    try:
+        pl.run_many(exs, None, tmp_path / "r")
+    finally:
+        pl.run_example = orig
+    assert len(n) == pl.MAX_CONSECUTIVE_ERRORS

@@ -28,7 +28,7 @@ from person_a_finqa.scan_answer_forms import classify  # noqa: E402
 from person_a_finqa.verification_v2 import coerce_number, verify  # noqa: E402
 
 _AUTH_MARKERS = ("AuthenticationError", "UnauthorizedError", "invalid_api_key",
-                 "Invalid API Key", "Error code: 401", "status_code: 401")
+                 "Invalid API Key", "Error code: 401", "status_code: 401", "Set COHERE_API_KEY")
 _HUMAN_AGREE = {"pct_answer__gold_decimal", "bare_answer__gold_same",
                 "pct_answer__gold_percent_number", "bare_answer__gold_is_decimal_of_it"}
 
@@ -170,7 +170,17 @@ def _ensure_trailing_newline(path):
 
 # Alignment reasons that mean "the LLM response itself was unusable". Only these justify another paid call.
 RETRY_ALIGNMENT_REASONS = ("json_parse_error", "truncated_max_tokens", "missing_fields")
-MAX_ATTEMPTS = 3          # per example, counting the first try; stops a stubborn example burning the monthly budget
+MAX_CONSECUTIVE_ERRORS = 8   # stop the batch after this many API errors in a row (a rate-limit cascade)
+MAX_ATTEMPTS = 5          # per example, counting the first try; stops a stubborn example burning the monthly budget
+
+
+def effective_attempts(row):
+    """Attempts that actually reached the API. An error caused by a missing API key never made a call, so it does
+    not count (it must not use up the retry allowance of an example)."""
+    err = str(row.get("error", ""))
+    if row.get("status") == "error" and ("Set COHERE_API_KEY" in err or "TooManyRequests" in err):
+        return 0                       # rejected before any work was done (no key / rate-limited): not a real attempt
+    return row.get("attempts", 1)
 
 
 def needs_retry(row, retry_incomplete=False):
@@ -188,7 +198,7 @@ def needs_retry(row, retry_incomplete=False):
     status = row.get("status")
     if status == "complete":
         return False
-    if row.get("attempts", 1) >= MAX_ATTEMPTS:
+    if effective_attempts(row) >= MAX_ATTEMPTS:
         return False
     if status == "error":
         return True
@@ -202,7 +212,7 @@ def _load_done(sidecar_path, retry_incomplete=False):
     """(done_ids, attempts_by_id). done = latest row exists and needs no retry."""
     rows = _read_sidecar(sidecar_path)
     done = {i for i, r in rows.items() if not needs_retry(r, retry_incomplete)}
-    return done, {i: r.get("attempts", 1) for i, r in rows.items()}
+    return done, {i: effective_attempts(r) for i, r in rows.items()}
 
 
 def export_records(out_prefix):
@@ -237,9 +247,14 @@ def run_many(examples, llm_fn, out_prefix, retry_incomplete=False, force=False, 
     if force:                       # --reverify: recompute everything from the cache (no API); attempts not incremented
         done = set()
     sidecars = []
+    consecutive_errors = 0
     for ex in examples:
         if ex["id"] in done:
             continue
+        if consecutive_errors >= MAX_CONSECUTIVE_ERRORS:
+            print(f"[stop] {consecutive_errors} API errors in a row: stopping instead of burning calls. "
+                  f"Wait a few minutes, then re-run the same command (finished examples are kept).")
+            break
         n_attempt = attempts.get(ex["id"], 0) + 1
         try:
             record, sidecar = run_example(ex, llm_fn, **kw)
@@ -253,6 +268,7 @@ def run_many(examples, llm_fn, out_prefix, retry_incomplete=False, force=False, 
                       f"Fix the API key and re-run. {msg[:160]}")
                 break
             record, sidecar = None, {"id": ex["id"], "status": "error", "error": msg[:300]}
+        consecutive_errors = consecutive_errors + 1 if sidecar.get("status") == "error" else 0
         sidecar["attempts"] = attempts.get(ex["id"], 1) if force else n_attempt
         if n_attempt > 1 and not force:
             sidecar["retried"] = True
