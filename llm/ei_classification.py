@@ -60,17 +60,31 @@ Allowed answer labels (use exactly one):
 
 Instructions:
 1. Use only the retrieved passages above.
-2. Check that the evidence concerns the specified outcome and compares
-   the specified intervention with the specified comparator.
-3. Distinguish statistical significance from the direction of an effect.
-4. Do not infer statistical significance from a numerical difference
-   alone if the evidence does not report or establish significance.
-5. If the passages do not establish the relevant comparison or its
-   statistical significance, answer "insufficient evidence".
-6. In evidence, identify the passage IDs (such as P1 or P2) and quote
-   or summarize the relevant finding.
-7. In reasoning, briefly explain how the finding supports the label.
-8. Do not include a confidence score.
+2. Verify that the evidence concerns the specified outcome and directly
+   compares the specified intervention with the specified comparator.
+3. Classify the direction of the outcome as named in the question, not
+   whether the result is clinically desirable.
+4. If the named outcome is improvement, greater improvement means
+   significantly increased improvement. A decrease in an underlying
+   symptom or disability score can represent increased improvement.
+5. If the named outcome is a raw measurement or score, classify the
+   direction of that measurement itself. Do not reverse its direction
+   based on whether lower values are clinically beneficial.
+6. Use the study's explicit outcome definition where available. If it is
+   unclear whether the question refers to improvement or a raw score,
+   answer "insufficient evidence" rather than guessing.
+7. Prefer direct between-group comparisons. Do not substitute within-group
+   pre/post changes for intervention-versus-comparator differences.
+8. Do not infer statistical significance from numerical differences alone.
+9. Use the timepoint specified in the question. If no timepoint is
+   specified and materially conflicting between-group results occur
+   across timepoints, do not select one arbitrarily; answer
+   "insufficient evidence".
+10. If the relevant comparison, outcome direction, or significance cannot
+    be established, answer "insufficient evidence".
+11. Identify supporting passage IDs in evidence and explain the direction
+    mapping in reasoning.
+12. Do not include a confidence score.
 
 Return exactly these JSON fields:
 - evidence: string
